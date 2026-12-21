@@ -1,0 +1,32 @@
+# Pushing a tag v1.2.3 publishes a release with nayvara-flow.zip, the file people install.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is the plugin's version
+        run: bin/check-version.sh "$GITHUB_REF_NAME"
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+      - run: composer install --no-interaction --no-progress
+      - run: composer lint
+      - run: composer test
+      - run: bin/build.sh
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bin/release-notes.sh "$GITHUB_REF_NAME" > notes.md
+          gh release create "$GITHUB_REF_NAME" build/nayvara-flow.zip \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag

@@ -1,0 +1,248 @@
+<?php
+/**
+ * The widget on an order's page.
+ *
+ * @package Nayvara\Flow
+ */
+
+namespace Nayvara\Flow;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * A box in the side column of the order page, for whoever packs the order: which carrier and
+ * pickup point Flow recommends. The page loads first and the box asks Flow afterwards, so a slow
+ * answer never holds up the order.
+ */
+final class Order_Widget {
+
+	/** Whoever can open an order can see what Flow recommends for it. */
+	public const CAPABILITY = 'edit_shop_orders';
+
+	private const ACTION = 'nayvara_flow_recommendation';
+
+	/** Opening the same order again within this time doesn't ask Flow again. */
+	private const CACHE_SECONDS = 600;
+
+	/**
+	 * The plugin's settings.
+	 *
+	 * @var Settings
+	 */
+	private $settings;
+
+	/**
+	 * Flow's API.
+	 *
+	 * @var Client
+	 */
+	private $client;
+
+	/**
+	 * Sets up the widget.
+	 *
+	 * @param Settings $settings The plugin's settings.
+	 * @param Client   $client   Flow's API.
+	 */
+	public function __construct( Settings $settings, Client $client ) {
+		$this->settings = $settings;
+		$this->client   = $client;
+	}
+
+	/**
+	 * Hooks the widget into the order page.
+	 */
+	public function register(): void {
+		add_action( 'add_meta_boxes', array( $this, 'add_box' ), 10, 2 );
+		add_action( 'wp_ajax_' . self::ACTION, array( $this, 'answer' ) );
+	}
+
+	/**
+	 * The order page's screen: its own with orders in their own tables (HPOS), a post's otherwise.
+	 *
+	 * @return string[]
+	 */
+	private static function screens(): array {
+		$screens = array( 'shop_order' );
+		if ( function_exists( 'wc_get_page_screen_id' ) ) {
+			$screens[] = wc_get_page_screen_id( 'shop-order' );
+		}
+		return $screens;
+	}
+
+	/**
+	 * Adds the box to an order that is still to be packed.
+	 *
+	 * @param string $screen The screen, or the post type.
+	 * @param mixed  $subject The order, or its post.
+	 */
+	public function add_box( $screen, $subject = null ): void {
+		if ( ! in_array( $screen, self::screens(), true ) || ! current_user_can( self::CAPABILITY ) ) {
+			return;
+		}
+		$order = $subject instanceof \WC_Order ? $subject : ( $subject instanceof \WP_Post ? wc_get_order( $subject->ID ) : null );
+		// Not a refund, and not an order that hasn't been saved yet.
+		if ( ! $order instanceof \WC_Order || $order instanceof \WC_Order_Refund || ! $order->get_id() ) {
+			return;
+		}
+		if ( ! in_array( $order->get_status(), $this->settings->display()['statuses'], true ) ) {
+			return;
+		}
+		if ( ! self::ships( $order ) ) {
+			return;
+		}
+		// Somebody who packs orders can't connect the shop: nothing to show them until it is.
+		if ( ! $this->settings->connection() && ! current_user_can( Connect::CAPABILITY ) ) {
+			return;
+		}
+		add_meta_box(
+			'nayvara-flow',
+			__( 'Flow recommends', 'nayvara-flow' ),
+			function () use ( $order ) {
+				$this->render( $order );
+			},
+			$screen,
+			'side',
+			'high'
+		);
+		// The boxes are set up before the page's scripts are, in both kinds of order page.
+		if ( did_action( 'admin_enqueue_scripts' ) ) {
+			$this->enqueue();
+		} else {
+			add_action( 'admin_enqueue_scripts', array( $this, 'enqueue' ) );
+		}
+	}
+
+	/**
+	 * Whether anything in the order is sent in a parcel.
+	 *
+	 * @param \WC_Order $order The order.
+	 */
+	private static function ships( \WC_Order $order ): bool {
+		$products = 0;
+		foreach ( $order->get_items() as $item ) {
+			if ( ! $item instanceof \WC_Order_Item_Product ) {
+				continue;
+			}
+			++$products;
+			$product = $item->get_product();
+			// A product that has since been deleted: assume it was something to send.
+			if ( ! $product instanceof \WC_Product || $product->needs_shipping() ) {
+				return true;
+			}
+		}
+		// An order without lines is still being written.
+		return 0 === $products;
+	}
+
+	/**
+	 * The widget's script and style, only on a page that has the box.
+	 */
+	public function enqueue(): void {
+		$url = plugin_dir_url( NAYVARA_FLOW_FILE ) . 'assets/';
+		wp_enqueue_style( 'nayvara-flow-order-widget', $url . 'order-widget.css', array(), NAYVARA_FLOW_VERSION );
+		wp_enqueue_script( 'nayvara-flow-order-widget', $url . 'order-widget.js', array(), NAYVARA_FLOW_VERSION, true );
+	}
+
+	/**
+	 * The box: empty until the script has asked for the answer.
+	 *
+	 * @param \WC_Order $order The order.
+	 */
+	private function render( \WC_Order $order ): void {
+		if ( ! $this->settings->connection() ) {
+			printf(
+				'<p>%s</p><p><a class="button" href="%s">%s</a></p>',
+				esc_html__( 'Connect this shop to Flow to see which carrier and pickup point it recommends for each order.', 'nayvara-flow' ),
+				esc_url( Connect::page_url() ),
+				esc_html__( 'Connect to Flow', 'nayvara-flow' )
+			);
+			return;
+		}
+		$unit  = (string) get_option( 'woocommerce_weight_unit', 'kg' );
+		$grams = Parcel::product_grams( $order );
+		// What the products weigh, in the shop's unit, for whoever weighs the parcel to correct.
+		$known = null === $grams ? '' : (string) round( (float) wc_get_weight( $grams, $unit, 'g' ), 3 );
+		?>
+		<div
+			id="nayvara-flow-widget"
+			data-url="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>"
+			data-action="<?php echo esc_attr( self::ACTION ); ?>"
+			data-nonce="<?php echo esc_attr( wp_create_nonce( self::ACTION ) ); ?>"
+			data-order="<?php echo esc_attr( (string) $order->get_id() ); ?>"
+			data-failed="<?php esc_attr_e( 'The shop did not answer. Reload the page to try again.', 'nayvara-flow' ); ?>"
+		>
+			<div class="nayvara-flow-result" aria-live="polite">
+				<p class="nayvara-flow-message nayvara-flow-message--info"><?php esc_html_e( 'Asking Flow…', 'nayvara-flow' ); ?></p>
+			</div>
+			<div class="nayvara-flow-weight">
+				<label for="nayvara-flow-weight">
+					<?php
+					/* translators: %s: the shop's weight unit, e.g. kg. */
+					echo esc_html( sprintf( __( 'Parcel weight (%s)', 'nayvara-flow' ), $unit ) );
+					?>
+				</label>
+				<span class="nayvara-flow-weight__row">
+					<?php // No name: it is not part of the order, and must not be saved with it. ?>
+					<input type="text" id="nayvara-flow-weight" class="nayvara-flow-weight__input" inputmode="decimal" autocomplete="off" value="<?php echo esc_attr( $known ); ?>">
+					<button type="button" class="button nayvara-flow-weight__button"><?php esc_html_e( 'Check', 'nayvara-flow' ); ?></button>
+				</span>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * The script asks: what does Flow recommend for this order? Answers with the widget's content.
+	 */
+	public function answer(): void {
+		check_ajax_referer( self::ACTION, 'nonce' );
+		if ( ! current_user_can( self::CAPABILITY ) ) {
+			wp_send_json_error( array( 'html' => Recommendation_View::message( __( 'You are not allowed to see this.', 'nayvara-flow' ), 'error' ) ), 403 );
+		}
+		$order = isset( $_POST['order'] ) ? wc_get_order( absint( wp_unslash( $_POST['order'] ) ) ) : false;
+		if ( ! $order instanceof \WC_Order || $order instanceof \WC_Order_Refund ) {
+			wp_send_json_error( array( 'html' => Recommendation_View::message( __( 'This order no longer exists.', 'nayvara-flow' ), 'error' ) ), 404 );
+		}
+		$context = array(
+			'flow_url'     => $this->settings->flow_url(),
+			'settings_url' => current_user_can( Connect::CAPABILITY ) ? Connect::page_url() : '',
+		);
+		if ( ! $this->settings->connection() ) {
+			wp_send_json_success( array( 'html' => Recommendation_View::render( array( 'status' => 401 ), $this->settings->display(), $context ) ) );
+		}
+
+		$typed = isset( $_POST['weight'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['weight'] ) ) ) : '';
+		$grams = '' === $typed ? null : Parcel::typed_grams( $typed );
+		if ( '' !== $typed && null === $grams ) {
+			wp_send_json_success( array( 'html' => Recommendation_View::message( __( 'That is not a weight Flow can use.', 'nayvara-flow' ) ) ) );
+		}
+		$request = Parcel::request( $order, $grams );
+		if ( null === $request ) {
+			wp_send_json_success( array( 'html' => Recommendation_View::message( __( 'This order has no postal code to send a parcel to.', 'nayvara-flow' ) ) ) );
+		}
+		wp_send_json_success( array( 'html' => Recommendation_View::render( $this->ask( $request ), $this->settings->display(), $context ) ) );
+	}
+
+	/**
+	 * Flow's answer for a parcel. An answer is kept for a few minutes, so that reloading an order
+	 * doesn't ask again: Flow keeps a record of every question.
+	 *
+	 * @param array $request See Parcel::request().
+	 * @return array{status:int,body:array}
+	 */
+	private function ask( array $request ): array {
+		$connection = $this->settings->connection();
+		// Not the answer of an earlier connection, which may have been another merchant's.
+		$key    = 'nayvara_flow_rec_' . md5( wp_json_encode( $request ) . '|' . ( $connection ? $connection['connected_at'] : 0 ) );
+		$cached = get_transient( $key );
+		if ( is_array( $cached ) && isset( $cached['status'], $cached['body'] ) ) {
+			return $cached;
+		}
+		$answer = $this->client->recommend( $request );
+		if ( 200 === $answer['status'] ) {
+			set_transient( $key, $answer, self::CACHE_SECONDS );
+		}
+		return $answer;
+	}
+}

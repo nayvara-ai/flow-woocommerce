@@ -1,0 +1,39 @@
+<?xml version="1.0"?>
+<ruleset name="Nayvara Flow for WooCommerce">
+	<description>WordPress coding standards, and nothing newer than PHP 7.4.</description>
+
+	<file>.</file>
+	<exclude-pattern>/vendor/*</exclude-pattern>
+	<exclude-pattern>/build/*</exclude-pattern>
+	<!-- Not shipped: a test double of WordPress and a development shop. -->
+	<exclude-pattern>/tests/*</exclude-pattern>
+	<exclude-pattern>/dev/*</exclude-pattern>
+
+	<arg name="extensions" value="php"/>
+	<arg name="basepath" value="."/>
+	<arg name="colors"/>
+	<arg value="sp"/>
+
+	<config name="minimum_wp_version" value="6.5"/>
+	<config name="testVersion" value="7.4-"/>
+
+	<rule ref="WordPress-Extra"/>
+	<rule ref="WordPress-Docs"/>
+	<rule ref="PHPCompatibilityWP"/>
+
+	<rule ref="WordPress.WP.I18n">
+		<properties>
+			<property name="text_domain" type="array">
+				<element value="nayvara-flow"/>
+			</property>
+		</properties>
+	</rule>
+	<rule ref="WordPress.NamingConventions.PrefixAllGlobals">
+		<properties>
+			<property name="prefixes" type="array">
+				<element value="nayvara_flow"/>
+				<element value="Nayvara\Flow"/>
+			</property>
+		</properties>
+	</rule>
+</ruleset>

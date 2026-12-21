@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Coding standards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+      - run: composer install --no-interaction --no-progress
+      - run: composer lint
+      - name: The version is the same everywhere
+        run: bin/check-version.sh
+
+  test:
+    name: Tests on PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["7.4", "8.2", "8.4"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+      - name: Every file parses on this PHP
+        run: |
+          find . -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l > /dev/null
+      - run: composer install --no-interaction --no-progress
+      - run: composer test
+
+  build:
+    name: The zip people install
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bin/build.sh
+      - name: Holds the plugin and nothing else
+        run: |
+          unzip -Z1 build/nayvara-flow.zip | tee files.txt
+          grep -qx 'nayvara-flow/nayvara-flow.php' files.txt
+          grep -qx 'nayvara-flow/readme.txt' files.txt
+          grep -qx 'nayvara-flow/uninstall.php' files.txt
+          ! grep -E '^nayvara-flow/(tests|dev|bin|vendor|\.github)/|composer\.|phpcs|phpunit' files.txt
