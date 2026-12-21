@@ -136,11 +136,12 @@ final class Connect {
 			return;
 		}
 
+		// Somebody else's answer, or none at all, leaves the request in progress alone.
 		$pending = get_transient( self::pending_key() );
-		delete_transient( self::pending_key() );
-		if ( ! is_array( $pending ) || empty( $pending['state'] ) || ! hash_equals( (string) $pending['state'], $state ) ) {
+		if ( ! is_array( $pending ) || empty( $pending['state'] ) || empty( $pending['verifier'] ) || ! hash_equals( (string) $pending['state'], $state ) ) {
 			$this->done( 'expired' );
 		}
+		delete_transient( self::pending_key() );
 		if ( '' !== $error || '' === $code ) {
 			$this->done( 'cancelled' );
 		}
@@ -150,11 +151,28 @@ final class Connect {
 		if ( 200 !== $answer['status'] || empty( $body['apiKey'] ) || ! is_string( $body['apiKey'] ) ) {
 			$this->done( 0 === $answer['status'] ? 'unreachable' : 'refused' );
 		}
-		$this->settings->save_connection(
+		// Another admin connected the shop while this one was in Flow: theirs stays, and the key
+		// that just arrived is handed back, so that no key works that the shop doesn't hold.
+		if ( $this->settings->connection() ) {
+			$this->client->revoke( $body['apiKey'] );
+			$this->done( 'already' );
+		}
+		$saved = $this->settings->save_connection(
 			$body['apiKey'],
 			isset( $body['merchantName'] ) ? sanitize_text_field( (string) $body['merchantName'] ) : '',
 			isset( $body['siteUrl'] ) ? esc_url_raw( (string) $body['siteUrl'] ) : ''
 		);
+		if ( ! $saved ) {
+			$this->client->revoke( $body['apiKey'] );
+			$this->done( 'refused' );
+		}
+		// Two admins who connect at the same moment each get a key, and Flow keeps the last. If
+		// the one kept here is the other, say so instead of calling the shop connected.
+		$check = $this->client->connection();
+		if ( 401 === $check['status'] || 404 === $check['status'] ) {
+			$this->settings->delete_connection();
+			$this->done( 'refused' );
+		}
 		$this->done( 'connected' );
 	}
 

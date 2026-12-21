@@ -40,9 +40,9 @@ dev/shop.sh down
 ```
 
 The shop expects a Flow on this machine, with its portal at `http://localhost:3002` and its API on
-port 3000. Set `FLOW_URL` (where the browser finds Flow) and `FLOW_API_URL` (where the shop's
-container does) for anything else. `WOO_HPOS=no dev/shop.sh reset` gives a shop with orders stored
-as posts.
+port 3000. For anything else, put `FLOW_URL` (where the browser finds Flow) and `FLOW_API_URL`
+(where the shop's container does) in `dev/.env`, so that every command gets them.
+`WOO_HPOS=no dev/shop.sh reset` gives a shop with orders stored as posts.
 
 ```sh
 composer install

@@ -63,6 +63,16 @@ final class Client {
 	}
 
 	/**
+	 * Tells Flow to stop accepting a key the shop did not keep.
+	 *
+	 * @param string $key The key.
+	 * @return array{status:int,body:array}
+	 */
+	public function revoke( string $key ): array {
+		return $this->request( 'DELETE', '/v1/plugin/connection', null, $key );
+	}
+
+	/**
 	 * Tells Flow to stop accepting the plugin's key.
 	 *
 	 * @return array{status:int,body:array}

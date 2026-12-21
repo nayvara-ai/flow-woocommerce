@@ -7,33 +7,54 @@
 
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
-$nayvara_flow_connection = get_option( 'nayvara_flow_connection' );
-if ( is_array( $nayvara_flow_connection ) && ! empty( $nayvara_flow_connection['api_key'] ) && is_string( $nayvara_flow_connection['api_key'] ) ) {
-	$nayvara_flow_url = defined( 'NAYVARA_FLOW_API_URL' )
-		? (string) constant( 'NAYVARA_FLOW_API_URL' )
-		: ( defined( 'NAYVARA_FLOW_URL' ) ? (string) constant( 'NAYVARA_FLOW_URL' ) : 'https://flow.nayvara.ai' );
-	// If Flow can't be reached the key stays valid there until an owner disconnects the plugin in Flow.
-	wp_remote_request(
-		untrailingslashit( $nayvara_flow_url ) . '/v1/plugin/connection',
-		array(
-			'method'      => 'DELETE',
-			'timeout'     => 5,
-			'redirection' => 0,
-			'headers'     => array( 'Authorization' => 'Bearer ' . $nayvara_flow_connection['api_key'] ),
+/**
+ * Cleans up after the plugin in the current site.
+ */
+function nayvara_flow_uninstall_site(): void {
+	global $wpdb;
+
+	$connection = get_option( 'nayvara_flow_connection' );
+	// At the Flow that handed the key out, wherever the shop is pointed now.
+	if ( is_array( $connection ) && ! empty( $connection['api_key'] ) && is_string( $connection['api_key'] ) && ! empty( $connection['api_url'] ) && is_string( $connection['api_url'] ) ) {
+		// If Flow can't be reached the key stays valid there until an owner disconnects the plugin in Flow.
+		wp_remote_request(
+			untrailingslashit( $connection['api_url'] ) . '/v1/plugin/connection',
+			array(
+				'method'      => 'DELETE',
+				'timeout'     => 5,
+				'redirection' => 0,
+				'headers'     => array( 'Authorization' => 'Bearer ' . $connection['api_key'] ),
+			)
+		);
+	}
+
+	delete_option( 'nayvara_flow_connection' );
+	delete_option( 'nayvara_flow_display' );
+
+	// Answers kept for a few minutes, and a connect that was never finished.
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- There is no API for deleting transients by prefix.
+	$wpdb->query(
+		$wpdb->prepare(
+			"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+			$wpdb->esc_like( '_transient_nayvara_flow_' ) . '%',
+			$wpdb->esc_like( '_transient_timeout_nayvara_flow_' ) . '%'
 		)
 	);
 }
 
-delete_option( 'nayvara_flow_connection' );
-delete_option( 'nayvara_flow_display' );
-
-// Answers kept for a few minutes, and a connect that was never finished.
-global $wpdb;
-// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- There is no API for deleting transients by prefix.
-$wpdb->query(
-	$wpdb->prepare(
-		"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
-		$wpdb->esc_like( '_transient_nayvara_flow_' ) . '%',
-		$wpdb->esc_like( '_transient_timeout_nayvara_flow_' ) . '%'
-	)
-);
+if ( is_multisite() ) {
+	// Each shop in a network connects on its own, and has its own key.
+	$nayvara_flow_sites = get_sites(
+		array(
+			'fields' => 'ids',
+			'number' => 0,
+		)
+	);
+	foreach ( $nayvara_flow_sites as $nayvara_flow_site ) {
+		switch_to_blog( (int) $nayvara_flow_site );
+		nayvara_flow_uninstall_site();
+		restore_current_blog();
+	}
+} else {
+	nayvara_flow_uninstall_site();
+}

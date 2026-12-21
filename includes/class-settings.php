@@ -39,11 +39,17 @@ final class Settings {
 	/**
 	 * The connection, or null when the plugin is not connected.
 	 *
-	 * @return array{api_key:string,merchant_name:string,site_url:string,connected_at:int}|null
+	 * A key belongs to the Flow that handed it out. A copy of the shop that is pointed at another
+	 * Flow, a staging site for one, is not connected: its key is never sent there.
+	 *
+	 * @return array{api_key:string,merchant_name:string,site_url:string,connected_at:int,cache:string}|null
 	 */
 	public function connection(): ?array {
 		$stored = get_option( self::CONNECTION );
 		if ( ! is_array( $stored ) || empty( $stored['api_key'] ) || ! is_string( $stored['api_key'] ) ) {
+			return null;
+		}
+		if ( ! isset( $stored['api_url'] ) || $stored['api_url'] !== $this->api_url() ) {
 			return null;
 		}
 		return array(
@@ -51,26 +57,32 @@ final class Settings {
 			'merchant_name' => isset( $stored['merchant_name'] ) ? (string) $stored['merchant_name'] : '',
 			'site_url'      => isset( $stored['site_url'] ) ? (string) $stored['site_url'] : '',
 			'connected_at'  => isset( $stored['connected_at'] ) ? (int) $stored['connected_at'] : 0,
+			'cache'         => isset( $stored['cache'] ) ? (string) $stored['cache'] : '',
 		);
 	}
 
 	/**
-	 * Keeps the key Flow handed out.
+	 * Keeps the key Flow handed out. False when the shop's database did not take it.
 	 *
 	 * @param string $api_key       The plugin's key.
 	 * @param string $merchant_name Who Flow says it belongs to.
 	 * @param string $site_url      The shop's address as Flow keeps it.
 	 */
-	public function save_connection( string $api_key, string $merchant_name, string $site_url ): void {
+	public function save_connection( string $api_key, string $merchant_name, string $site_url ): bool {
 		$value = array(
 			'api_key'       => $api_key,
+			'api_url'       => $this->api_url(),
 			'merchant_name' => $merchant_name,
 			'site_url'      => $site_url,
 			'connected_at'  => time(),
+			// Answers kept for this connection are never shown for another one.
+			'cache'         => wp_generate_password( 12, false ),
 		);
-		// Deleted first so that `autoload` is set as given even when the option existed.
-		delete_option( self::CONNECTION );
-		add_option( self::CONNECTION, $value, '', false );
+		// Not autoloaded: only order pages need the key.
+		if ( false === get_option( self::CONNECTION ) ) {
+			return add_option( self::CONNECTION, $value, '', false );
+		}
+		return update_option( self::CONNECTION, $value, false );
 	}
 
 	/**

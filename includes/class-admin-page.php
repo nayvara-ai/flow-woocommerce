@@ -268,6 +268,7 @@ final class Admin_Page {
 			'disconnected' => array( 'success', __( 'This shop is disconnected from Flow.', 'nayvara-flow' ) ),
 			'saved'        => array( 'success', __( 'Settings saved.', 'nayvara-flow' ) ),
 			'cancelled'    => array( 'warning', __( 'Nothing was connected: the request was cancelled in Flow.', 'nayvara-flow' ) ),
+			'already'      => array( 'warning', __( 'Somebody else connected this shop to Flow while you were away. That connection is the one in use.', 'nayvara-flow' ) ),
 			'expired'      => array( 'error', __( 'Flow’s answer did not match a request from this shop, or it took too long. Press Connect again.', 'nayvara-flow' ) ),
 			'refused'      => array( 'error', __( 'Flow did not accept the code. Press Connect again.', 'nayvara-flow' ) ),
 			'unreachable'  => array( 'error', __( 'This shop could not reach Flow to finish connecting. Press Connect again in a minute.', 'nayvara-flow' ) ),

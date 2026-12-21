@@ -38,8 +38,11 @@ wp plugin is-active nayvara-flow || { echo "The plugin did not activate." >&2; e
 
 wp eval-file /scripts/setup-shop.php
 
-# Somebody who packs orders, and can't change the shop's settings.
-wp user get packer >/dev/null 2>&1 || wp user create packer packer@example.com --user_pass=packer --role=shop_manager
+# Somebody who packs orders: sees and edits orders, but can't change the shop's settings, so
+# can't connect the plugin or change what it shows.
+wp role exists packer >/dev/null 2>&1 || wp role create packer Packer --clone=shop_manager
+wp cap remove packer manage_woocommerce >/dev/null
+wp user get packer >/dev/null 2>&1 || wp user create packer packer@example.com --user_pass=packer --role=packer
 
 wp option update nayvara_flow_dev_setup_done yes
 echo "Shop ready at $SHOP_URL"

@@ -209,6 +209,12 @@ final class RecommendationViewTest extends TestCase {
 		$this->assertStringNotContainsString( 'No weight is known', Recommendation_View::render( self::answer(), self::ALL, self::CONTEXT ) );
 	}
 
+	public function test_says_when_the_distances_are_rough(): void {
+		$rough = Recommendation_View::render( self::answer( null, array( 'destinationPrecision' => 'POSTAL_AREA' ) ), self::ALL, self::CONTEXT );
+		$this->assertStringContainsString( 'the distances are rough', $rough );
+		$this->assertStringNotContainsString( 'the distances are rough', Recommendation_View::render( self::answer(), self::ALL, self::CONTEXT ) );
+	}
+
 	public function test_says_when_there_is_nothing_to_recommend(): void {
 		$none = static function ( string $reason ): array {
 			return array(

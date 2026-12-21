@@ -16,12 +16,12 @@ defined( 'ABSPATH' ) || exit;
  */
 final class Order_Widget {
 
-	/** Whoever can open an order can see what Flow recommends for it. */
-	public const CAPABILITY = 'edit_shop_orders';
-
 	private const ACTION = 'nayvara_flow_recommendation';
 
-	/** Opening the same order again within this time doesn't ask Flow again. */
+	/**
+	 * Opening the same order again within this time doesn't ask Flow again. So for this long an
+	 * order that was just looked at keeps its answer after the shop is disconnected in Flow.
+	 */
 	private const CACHE_SECONDS = 600;
 
 	/**
@@ -73,22 +73,15 @@ final class Order_Widget {
 	/**
 	 * Adds the box to an order that is still to be packed.
 	 *
-	 * @param string $screen The screen, or the post type.
+	 * @param string $screen  The screen, or the post type.
 	 * @param mixed  $subject The order, or its post.
 	 */
 	public function add_box( $screen, $subject = null ): void {
-		if ( ! in_array( $screen, self::screens(), true ) || ! current_user_can( self::CAPABILITY ) ) {
+		if ( ! in_array( $screen, self::screens(), true ) ) {
 			return;
 		}
 		$order = $subject instanceof \WC_Order ? $subject : ( $subject instanceof \WP_Post ? wc_get_order( $subject->ID ) : null );
-		// Not a refund, and not an order that hasn't been saved yet.
-		if ( ! $order instanceof \WC_Order || $order instanceof \WC_Order_Refund || ! $order->get_id() ) {
-			return;
-		}
-		if ( ! in_array( $order->get_status(), $this->settings->display()['statuses'], true ) ) {
-			return;
-		}
-		if ( ! self::ships( $order ) ) {
+		if ( ! $this->shows_for( $order ) ) {
 			return;
 		}
 		// Somebody who packs orders can't connect the shop: nothing to show them until it is.
@@ -114,25 +107,42 @@ final class Order_Widget {
 	}
 
 	/**
-	 * Whether anything in the order is sent in a parcel.
+	 * Whether the current user gets Flow's recommendation for an order: an order of the shop's
+	 * own kind (not a refund, not a subscription), that they may edit, that is still to be packed
+	 * and has something to send. The same answer for the box and for what the box asks.
+	 *
+	 * @param mixed $order The order, or whatever was found in its place.
+	 */
+	private function shows_for( $order ): bool {
+		if ( ! $order instanceof \WC_Order || 'shop_order' !== $order->get_type() || ! $order->get_id() ) {
+			return false;
+		}
+		if ( ! self::can_edit( $order ) ) {
+			return false;
+		}
+		if ( ! in_array( $order->get_status(), $this->settings->display()['statuses'], true ) ) {
+			return false;
+		}
+		return Parcel::ships( $order );
+	}
+
+	/**
+	 * Whether the current user may edit this order, as WooCommerce asks before it shows the order.
 	 *
 	 * @param \WC_Order $order The order.
 	 */
-	private static function ships( \WC_Order $order ): bool {
-		$products = 0;
-		foreach ( $order->get_items() as $item ) {
-			if ( ! $item instanceof \WC_Order_Item_Product ) {
-				continue;
-			}
-			++$products;
-			$product = $item->get_product();
-			// A product that has since been deleted: assume it was something to send.
-			if ( ! $product instanceof \WC_Product || $product->needs_shipping() ) {
-				return true;
-			}
-		}
-		// An order without lines is still being written.
-		return 0 === $products;
+	private static function can_edit( \WC_Order $order ): bool {
+		$type = get_post_type_object( 'shop_order' );
+		return current_user_can( $type ? $type->cap->edit_post : 'edit_shop_order', $order->get_id() );
+	}
+
+	/**
+	 * The name of the check that an answer was asked for from this order's own page.
+	 *
+	 * @param int $order_id The order.
+	 */
+	private static function nonce_action( int $order_id ): string {
+		return self::ACTION . '_' . $order_id;
 	}
 
 	/**
@@ -168,7 +178,7 @@ final class Order_Widget {
 			id="nayvara-flow-widget"
 			data-url="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>"
 			data-action="<?php echo esc_attr( self::ACTION ); ?>"
-			data-nonce="<?php echo esc_attr( wp_create_nonce( self::ACTION ) ); ?>"
+			data-nonce="<?php echo esc_attr( wp_create_nonce( self::nonce_action( $order->get_id() ) ) ); ?>"
 			data-order="<?php echo esc_attr( (string) $order->get_id() ); ?>"
 			data-failed="<?php esc_attr_e( 'The shop did not answer. Reload the page to try again.', 'nayvara-flow' ); ?>"
 		>
@@ -196,14 +206,13 @@ final class Order_Widget {
 	 * The script asks: what does Flow recommend for this order? Answers with the widget's content.
 	 */
 	public function answer(): void {
-		check_ajax_referer( self::ACTION, 'nonce' );
-		if ( ! current_user_can( self::CAPABILITY ) ) {
-			wp_send_json_error( array( 'html' => Recommendation_View::message( __( 'You are not allowed to see this.', 'nayvara-flow' ), 'error' ) ), 403 );
+		$order_id = isset( $_POST['order'] ) ? absint( wp_unslash( $_POST['order'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Checked on the next line, for this order.
+		check_ajax_referer( self::nonce_action( $order_id ), 'nonce' );
+		// One answer for an order that isn't there and one the user may not see.
+		if ( ! $this->shows_for( $order_id ? wc_get_order( $order_id ) : null ) ) {
+			wp_send_json_error( array( 'html' => Recommendation_View::message( __( 'Flow has no recommendation to show for this order.', 'nayvara-flow' ), 'error' ) ), 403 );
 		}
-		$order = isset( $_POST['order'] ) ? wc_get_order( absint( wp_unslash( $_POST['order'] ) ) ) : false;
-		if ( ! $order instanceof \WC_Order || $order instanceof \WC_Order_Refund ) {
-			wp_send_json_error( array( 'html' => Recommendation_View::message( __( 'This order no longer exists.', 'nayvara-flow' ), 'error' ) ), 404 );
-		}
+		$order   = wc_get_order( $order_id );
 		$context = array(
 			'flow_url'     => $this->settings->flow_url(),
 			'settings_url' => current_user_can( Connect::CAPABILITY ) ? Connect::page_url() : '',
@@ -219,7 +228,7 @@ final class Order_Widget {
 		}
 		$request = Parcel::request( $order, $grams );
 		if ( null === $request ) {
-			wp_send_json_success( array( 'html' => Recommendation_View::message( __( 'This order has no postal code to send a parcel to.', 'nayvara-flow' ) ) ) );
+			wp_send_json_success( array( 'html' => Recommendation_View::message( __( 'This order has no postal code and country to send a parcel to, or they are not written as a postal code. Check the shipping address.', 'nayvara-flow' ) ) ) );
 		}
 		wp_send_json_success( array( 'html' => Recommendation_View::render( $this->ask( $request ), $this->settings->display(), $context ) ) );
 	}
@@ -234,13 +243,15 @@ final class Order_Widget {
 	private function ask( array $request ): array {
 		$connection = $this->settings->connection();
 		// Not the answer of an earlier connection, which may have been another merchant's.
-		$key    = 'nayvara_flow_rec_' . md5( wp_json_encode( $request ) . '|' . ( $connection ? $connection['connected_at'] : 0 ) );
+		$key    = 'nayvara_flow_rec_' . md5( wp_json_encode( $request ) . '|' . ( $connection ? $connection['cache'] : '' ) );
 		$cached = get_transient( $key );
 		if ( is_array( $cached ) && isset( $cached['status'], $cached['body'] ) ) {
 			return $cached;
 		}
 		$answer = $this->client->recommend( $request );
-		if ( 200 === $answer['status'] ) {
+		// Only an answer the widget can show: not a page some proxy answered with in Flow's place.
+		$known = isset( $answer['body']['status'] ) && in_array( $answer['body']['status'], array( 'RECOMMENDED', 'NO_OPTION' ), true );
+		if ( 200 === $answer['status'] && $known ) {
 			set_transient( $key, $answer, self::CACHE_SECONDS );
 		}
 		return $answer;

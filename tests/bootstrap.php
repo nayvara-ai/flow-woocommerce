@@ -88,10 +88,15 @@ class WC_Order {
 			'number'            => '1001',
 			'shipping_postcode' => '118 26',
 			'shipping_country'  => 'SE',
+			'shipping_street'   => 'Testgatan 1',
 			'billing_postcode'  => '',
 			'billing_country'   => '',
 			'items'             => array(),
 		);
+	}
+
+	public function has_shipping_address(): bool {
+		return '' !== $this->data['shipping_street'];
 	}
 
 	public function get_id(): int {

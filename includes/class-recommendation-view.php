@@ -79,6 +79,9 @@ final class Recommendation_View {
 		if ( $reasons ) {
 			$html .= self::unavailable( $body );
 		}
+		if ( $reasons && isset( $body['destinationPrecision'] ) && 'POSTAL_AREA' === $body['destinationPrecision'] ) {
+			$html .= '<p class="nayvara-flow-note">' . esc_html__( 'Flow doesn’t know exactly where this postal code is and has placed it by the postal codes around it, so the distances are rough.', 'nayvara-flow' ) . '</p>';
+		}
 		if ( ! empty( $body['weightAssumed'] ) ) {
 			$html .= '<p class="nayvara-flow-note">' . esc_html__( 'No weight is known for this parcel, so the carriers are compared for their lightest parcel. Enter the weight below to check.', 'nayvara-flow' ) . '</p>';
 		}
