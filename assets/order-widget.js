@@ -14,12 +14,26 @@
 	var button = box.querySelector( '.nayvara-flow-weight__button' );
 	// What the products weigh. Sent only when somebody changed it.
 	var known = input ? input.value : '';
-	var asked = 0;
+	// One question at a time: every question keeps the shop busy until it is answered.
+	var waiting = false;
 	// The shop gives Flow a few seconds. If the shop itself has not answered by now, it won't.
 	var PATIENCE = 20000;
+	// When the shop says that other orders are waiting for Flow, the box asks again by itself.
+	var RETRIES = 4;
+	// Not all at the same moment, when several boxes were told the same thing.
+	function retryAfter() {
+		return 1000 + Math.round( Math.random() * 1500 );
+	}
 
-	function ask( weight ) {
-		var mine = ++asked;
+	function busy( on ) {
+		waiting = on;
+		box.classList.toggle( 'is-loading', on );
+		if ( button ) {
+			button.disabled = on;
+		}
+	}
+
+	function ask( weight, attempt ) {
 		var body = new URLSearchParams();
 		body.set( 'action', box.dataset.action );
 		body.set( 'nonce', box.dataset.nonce );
@@ -27,55 +41,73 @@
 		if ( weight ) {
 			body.set( 'weight', weight );
 		}
-		box.classList.add( 'is-loading' );
-		if ( button ) {
-			button.disabled = true;
+		busy( true );
+
+		// Whatever comes first ends the question: an answer, a failure, or the end of patience.
+		var over = false;
+		function end( show ) {
+			if ( over ) {
+				return false;
+			}
+			over = true;
+			window.clearTimeout( timer );
+			if ( show ) {
+				show();
+				busy( false );
+			}
+			return true;
 		}
+
 		var options = { method: 'POST', credentials: 'same-origin', body: body };
-		var gaveUp = false;
-		var timer = null;
-		if ( window.AbortController ) {
-			var controller = new window.AbortController();
+		var controller = window.AbortController ? new window.AbortController() : null;
+		if ( controller ) {
 			options.signal = controller.signal;
-			timer = window.setTimeout( function () {
-				gaveUp = true;
-				controller.abort();
-			}, PATIENCE );
 		}
+		var timer = window.setTimeout( function () {
+			end( function () {
+				result.textContent = box.dataset.slow;
+			} );
+			if ( controller ) {
+				controller.abort();
+			}
+		}, PATIENCE );
+
 		window
 			.fetch( box.dataset.url, options )
 			.then( function ( response ) {
 				return response.json();
 			} )
 			.then( function ( json ) {
-				if ( mine !== asked ) {
-					return;
-				}
 				if ( ! json || ! json.data || typeof json.data.html !== 'string' ) {
 					throw new Error( 'No answer' );
 				}
-				// Built and escaped by the plugin on the server.
-				result.innerHTML = json.data.html;
+				if ( json.data.retry && attempt < RETRIES ) {
+					// Still waiting, as far as anybody looking at the box can tell.
+					if ( end( null ) ) {
+						window.setTimeout( function () {
+							ask( weight, attempt + 1 );
+						}, retryAfter() );
+					}
+					return;
+				}
+				end( function () {
+					// Built and escaped by the plugin on the server.
+					result.innerHTML = json.data.html;
+				} );
 			} )
 			.catch( function () {
-				if ( mine === asked ) {
-					result.textContent = gaveUp ? box.dataset.slow : box.dataset.failed;
-				}
-			} )
-			.then( function () {
-				window.clearTimeout( timer );
-				if ( mine === asked ) {
-					box.classList.remove( 'is-loading' );
-					if ( button ) {
-						button.disabled = false;
-					}
-				}
+				end( function () {
+					result.textContent = box.dataset.failed;
+				} );
 			} );
 	}
 
 	function check() {
+		if ( waiting ) {
+			return;
+		}
 		var typed = input.value.trim();
-		ask( typed === known ? '' : typed );
+		ask( typed === known ? '' : typed, 0 );
 	}
 
 	if ( input && button ) {
@@ -89,5 +121,5 @@
 		} );
 	}
 
-	ask( '' );
+	ask( '', 0 );
 }() );

@@ -38,6 +38,9 @@ final class Updater {
 	/** How long to leave GitHub alone after it did not answer. */
 	private const RETRY_SECONDS = HOUR_IN_SECONDS;
 
+	/** How long the last release GitHub told of is kept at all. */
+	private const KEEP_SECONDS = 30 * DAY_IN_SECONDS;
+
 	private const TIMEOUT_SECONDS = 5;
 
 	/** The file is a few hundred bytes. Anything much larger is not it. */
@@ -134,38 +137,100 @@ final class Updater {
 	/**
 	 * The latest release, from memory or from GitHub.
 	 *
+	 * What GitHub answered is good for six hours. After that it is asked again, but only where
+	 * a wait does no harm: in WordPress's own background check, on the pages about plugins and
+	 * updates, and in WP-CLI. WordPress also looks for updates in the middle of any other admin
+	 * page when its background check has not run for half a day, and nobody opening an order
+	 * should wait for GitHub then: that check gets what is remembered. So does everybody while
+	 * GitHub does not answer, so that a notice about an update does not come and go.
+	 *
 	 * @return array{version:string,requires:string,requires_php:string,tested:string,notes:string}|null
 	 */
 	private function latest(): ?array {
 		$remembered = get_site_transient( self::TRANSIENT );
-		if ( is_array( $remembered ) ) {
-			// An empty array is the memory of GitHub not answering.
-			return isset( $remembered['body'] ) && is_string( $remembered['body'] ) ? self::parse( $remembered['body'] ) : null;
+		$remembered = is_array( $remembered ) ? $remembered : array();
+		$body       = isset( $remembered['body'] ) && is_string( $remembered['body'] ) ? $remembered['body'] : '';
+		$release    = self::parse( $body );
+		$now        = time();
+
+		$fresh   = null !== $release && self::within( $remembered['checked'] ?? null, self::REMEMBER_SECONDS, $now );
+		$resting = self::within( $remembered['failed'] ?? null, self::RETRY_SECONDS, $now );
+		if ( $fresh || $resting || ! self::may_ask() ) {
+			return $release;
 		}
 
-		$response = wp_safe_remote_get(
-			self::REPOSITORY . '/releases/latest/download/nayvara-flow.json',
-			array(
-				'timeout'             => self::TIMEOUT_SECONDS,
-				// GitHub answers with two redirects before the file.
-				'redirection'         => 5,
-				'limit_response_size' => self::MAX_BYTES,
-				// WordPress would otherwise send the shop's address along.
-				'user-agent'          => 'nayvara-flow/' . NAYVARA_FLOW_VERSION,
-				'headers'             => array( 'Accept' => 'application/json' ),
-			)
-		);
-		$body     = is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response )
-			? ''
-			: (string) wp_remote_retrieve_body( $response );
-		$release  = self::parse( $body );
-		if ( null === $release ) {
-			set_site_transient( self::TRANSIENT, array(), self::RETRY_SECONDS );
-			return null;
+		$fetched = self::parse( $this->fetch() );
+		if ( null === $fetched ) {
+			// GitHub is left alone for an hour, and the last release it told of stays.
+			$remembered['failed'] = $now;
+			set_site_transient( self::TRANSIENT, $remembered, self::KEEP_SECONDS );
+			return $release;
 		}
-		// Kept as it came, and read again each time: nothing is trusted for having been stored.
-		set_site_transient( self::TRANSIENT, array( 'body' => $body ), self::REMEMBER_SECONDS );
-		return $release;
+		return $fetched;
+	}
+
+	/**
+	 * Asks GitHub for the latest release's nayvara-flow.json and remembers it. '' when there was
+	 * no usable answer.
+	 */
+	private function fetch(): string {
+		try {
+			$response = wp_safe_remote_get(
+				self::REPOSITORY . '/releases/latest/download/nayvara-flow.json',
+				array(
+					'timeout'             => self::TIMEOUT_SECONDS,
+					// GitHub answers with two redirects before the file.
+					'redirection'         => 3,
+					'limit_response_size' => self::MAX_BYTES,
+					// WordPress would otherwise send the shop's address along.
+					'user-agent'          => 'nayvara-flow/' . NAYVARA_FLOW_VERSION,
+					'headers'             => array( 'Accept' => 'application/json' ),
+				)
+			);
+			if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+				return '';
+			}
+			$body = wp_remote_retrieve_body( $response );
+			if ( ! is_string( $body ) || null === self::parse( $body ) ) {
+				return '';
+			}
+			// Kept as it came, and read again each time: nothing is trusted for having been stored.
+			set_site_transient(
+				self::TRANSIENT,
+				array(
+					'body'    => $body,
+					'checked' => time(),
+				),
+				self::KEEP_SECONDS
+			);
+			return $body;
+		} catch ( \Throwable $e ) {
+			// WordPress answers with an error instead of throwing, but other plugins hook into its requests.
+			return '';
+		}
+	}
+
+	/**
+	 * Whether this request is one where waiting a few seconds for GitHub does no harm.
+	 */
+	private static function may_ask(): bool {
+		global $pagenow;
+		if ( wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+			return true;
+		}
+		return in_array( $pagenow, array( 'update-core.php', 'plugins.php', 'update.php', 'plugin-install.php' ), true );
+	}
+
+	/**
+	 * Whether a remembered time is less than so many seconds ago.
+	 *
+	 * @param mixed $time    The time, as remembered.
+	 * @param int   $seconds How long it counts.
+	 * @param int   $now     The time now.
+	 */
+	private static function within( $time, int $seconds, int $now ): bool {
+		// Not a time in the future either: a clock that was wrong must not stop the asking for good.
+		return is_int( $time ) && $time <= $now && $now - $time < $seconds;
 	}
 
 	/**

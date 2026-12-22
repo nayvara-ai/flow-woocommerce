@@ -193,7 +193,7 @@ final class Admin_Page {
 		$name   = isset( $answer['body']['merchantName'] ) && is_string( $answer['body']['merchantName'] ) && '' !== $answer['body']['merchantName']
 			? $answer['body']['merchantName']
 			: $connection['merchant_name'];
-		if ( 200 === $answer['status'] ) {
+		if ( 200 === $answer['status'] && null !== $setup ) {
 			echo '<p>';
 			echo esc_html(
 				sprintf(
@@ -203,7 +203,7 @@ final class Admin_Page {
 				)
 			);
 			echo '</p>';
-			if ( $setup && ( empty( $setup['carriers'] ) || empty( $setup['preferences'] ) ) ) {
+			if ( empty( $setup['carriers'] ) || empty( $setup['preferences'] ) ) {
 				printf(
 					'<div class="notice notice-warning inline"><p>%s <a href="%s" target="_blank" rel="noopener noreferrer">%s</a></p></div>',
 					esc_html__( 'Flow can’t recommend anything yet: set up your carriers, prices and preferences in Flow first.', 'nayvara-flow' ),

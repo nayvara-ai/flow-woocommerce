@@ -24,6 +24,18 @@ final class Order_Widget {
 	 */
 	private const CACHE_SECONDS = 600;
 
+	/** Changed when what is kept changes, so that nothing an earlier version kept is read. */
+	private const CACHE_PREFIX = 'nayvara_flow_rec2_';
+
+	private const CACHE_MAX_BYTES = 16384;
+
+	/**
+	 * Whether the answer being worked out found too many requests waiting for Flow already.
+	 *
+	 * @var bool
+	 */
+	private $busy = false;
+
 	/**
 	 * The plugin's settings.
 	 *
@@ -77,23 +89,32 @@ final class Order_Widget {
 	 * @param mixed  $subject The order, or its post.
 	 */
 	public function add_box( $screen, $subject = null ): void {
-		if ( ! in_array( $screen, self::screens(), true ) ) {
-			return;
-		}
 		// The order page is where the shop's work is done. Whatever goes wrong in here, with an
 		// order this plugin did not foresee or another plugin's order items, the page must still
 		// come up: then without the box.
 		try {
-			$order = $subject instanceof \WC_Order ? $subject : ( $subject instanceof \WP_Post ? wc_get_order( $subject->ID ) : null );
-			if ( ! $this->shows_for( $order ) ) {
-				return;
-			}
-			// Somebody who packs orders can't connect the shop: nothing to show them until it is.
-			if ( ! $this->settings->connection() && ! current_user_can( Connect::CAPABILITY ) ) {
-				return;
-			}
+			$this->add_box_for( $screen, $subject );
 		} catch ( \Throwable $e ) {
 			self::log( $e );
+		}
+	}
+
+	/**
+	 * Adds the box, if this is an order page and the order gets one.
+	 *
+	 * @param mixed $screen  The screen, or the post type.
+	 * @param mixed $subject The order, or its post.
+	 */
+	private function add_box_for( $screen, $subject ): void {
+		if ( ! in_array( $screen, self::screens(), true ) ) {
+			return;
+		}
+		$order = $subject instanceof \WC_Order ? $subject : ( $subject instanceof \WP_Post ? wc_get_order( $subject->ID ) : null );
+		if ( ! $this->shows_for( $order ) ) {
+			return;
+		}
+		// Somebody who packs orders can't connect the shop: nothing to show them until it is.
+		if ( ! $this->settings->connection() && ! current_user_can( Connect::CAPABILITY ) ) {
 			return;
 		}
 		add_meta_box(
@@ -101,12 +122,16 @@ final class Order_Widget {
 			__( 'Flow recommends', 'nayvara-flow' ),
 			function () use ( $order ) {
 				// Collected first: half a box must not be left open in the middle of the page.
+				$depth = ob_get_level();
 				ob_start();
 				try {
 					$this->render( $order );
 					echo ob_get_clean(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped where render() builds it.
 				} catch ( \Throwable $e ) {
-					ob_end_clean();
+					// Also what something else began to collect and never finished.
+					while ( ob_get_level() > $depth ) {
+						ob_end_clean();
+					}
 					self::log( $e );
 					echo Recommendation_View::message( __( 'Flow’s box could not be shown for this order.', 'nayvara-flow' ), 'error' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in message().
 				}
@@ -186,9 +211,13 @@ final class Order_Widget {
 	 * The widget's script and style, only on a page that has the box.
 	 */
 	public function enqueue(): void {
-		$url = plugin_dir_url( NAYVARA_FLOW_FILE ) . 'assets/';
-		wp_enqueue_style( 'nayvara-flow-order-widget', $url . 'order-widget.css', array(), NAYVARA_FLOW_VERSION );
-		wp_enqueue_script( 'nayvara-flow-order-widget', $url . 'order-widget.js', array(), NAYVARA_FLOW_VERSION, true );
+		try {
+			$url = plugin_dir_url( NAYVARA_FLOW_FILE ) . 'assets/';
+			wp_enqueue_style( 'nayvara-flow-order-widget', $url . 'order-widget.css', array(), NAYVARA_FLOW_VERSION );
+			wp_enqueue_script( 'nayvara-flow-order-widget', $url . 'order-widget.js', array(), NAYVARA_FLOW_VERSION, true );
+		} catch ( \Throwable $e ) {
+			self::log( $e );
+		}
 	}
 
 	/**
@@ -247,6 +276,7 @@ final class Order_Widget {
 		$order_id = isset( $_POST['order'] ) ? absint( wp_unslash( $_POST['order'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Checked on the next line, for this order.
 		check_ajax_referer( self::nonce_action( $order_id ), 'nonce' );
 		// One answer for an order that isn't there and one the user may not see.
+		$this->busy = false;
 		try {
 			$html = $this->answer_html( $order_id );
 		} catch ( \Throwable $e ) {
@@ -256,7 +286,13 @@ final class Order_Widget {
 		if ( null === $html ) {
 			wp_send_json_error( array( 'html' => Recommendation_View::message( __( 'Flow has no recommendation to show for this order.', 'nayvara-flow' ), 'error' ) ), 403 );
 		}
-		wp_send_json_success( array( 'html' => $html ) );
+		wp_send_json_success(
+			array(
+				'html'  => $html,
+				// Other orders are waiting for Flow: the script asks again in a moment.
+				'retry' => $this->busy,
+			)
+		);
 	}
 
 	/**
@@ -287,7 +323,12 @@ final class Order_Widget {
 		if ( null === $request ) {
 			return Recommendation_View::message( __( 'This order has no postal code and country to send a parcel to, or they are not written as a postal code. Check the shipping address.', 'nayvara-flow' ) );
 		}
-		return Recommendation_View::render( $this->ask( $request ), $this->settings->display(), $context );
+		$answer = $this->ask( $request );
+		if ( ! empty( $answer['busy'] ) ) {
+			$this->busy = true;
+			return Recommendation_View::message( __( 'Flow is busy with other orders. Press Check to try again.', 'nayvara-flow' ) );
+		}
+		return Recommendation_View::render( $answer, $this->settings->display(), $context );
 	}
 
 	/**
@@ -295,12 +336,12 @@ final class Order_Widget {
 	 * doesn't ask again: Flow keeps a record of every question.
 	 *
 	 * @param array $request See Parcel::request().
-	 * @return array{status:int,body:array}
+	 * @return array{status:int,body:array,busy?:bool}
 	 */
 	private function ask( array $request ): array {
 		$connection = $this->settings->connection();
 		// Not the answer of an earlier connection, which may have been another merchant's.
-		$key    = 'nayvara_flow_rec_' . md5( wp_json_encode( $request ) . '|' . ( $connection ? $connection['cache'] : '' ) );
+		$key    = self::CACHE_PREFIX . md5( wp_json_encode( $request ) . '|' . ( $connection ? $connection['cache'] : '' ) );
 		$cached = get_transient( $key );
 		// Read as carefully as a new answer: an earlier version of the plugin may have kept it.
 		if ( is_array( $cached ) && Recommendation_View::understands( $cached ) ) {
@@ -309,7 +350,14 @@ final class Order_Widget {
 		$answer = $this->client->recommend( $request );
 		// Only an answer the widget can show: not a page some proxy answered with in Flow's place.
 		if ( Recommendation_View::understands( $answer ) ) {
-			set_transient( $key, $answer, self::CACHE_SECONDS );
+			$keep = array(
+				'status' => 200,
+				'body'   => $answer['body'],
+			);
+			// An answer is a few thousand bytes. A larger one is shown, but not kept in the shop's database.
+			if ( strlen( (string) wp_json_encode( $keep ) ) <= self::CACHE_MAX_BYTES ) {
+				set_transient( $key, $keep, self::CACHE_SECONDS );
+			}
 		}
 		return $answer;
 	}

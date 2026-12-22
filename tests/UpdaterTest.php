@@ -11,6 +11,12 @@ final class UpdaterTest extends TestCase {
 
 	protected function setUp(): void {
 		Fake_WordPress::reset();
+		// WordPress's background check, where waiting for GitHub does no harm.
+		Fake_WordPress::$cron = true;
+	}
+
+	private static function remembered(): array {
+		return Fake_WordPress::$transients[ Updater::TRANSIENT ]['value'];
 	}
 
 	private function check( $headers = self::HEADERS, string $file = Updater::PLUGIN_FILE ) {
@@ -62,14 +68,75 @@ final class UpdaterTest extends TestCase {
 		self::answer( '{"version":"2.0.0"}' );
 		$this->assertSame( '1.4.0', $this->check()['version'] );
 		$this->assertCount( 1, Fake_WordPress::$requests );
-		$this->assertSame( 6 * 3600, Fake_WordPress::$transients[ Updater::TRANSIENT ]['seconds'] );
+
+		// Six hours later it is asked again.
+		Fake_WordPress::$transients[ Updater::TRANSIENT ]['value']['checked'] = time() - 6 * 3600 - 1;
+		$this->assertSame( '2.0.0', $this->check()['version'] );
+		$this->assertCount( 2, Fake_WordPress::$requests );
+	}
+
+	/** @dataProvider pages */
+	public function test_github_is_only_asked_where_a_wait_does_no_harm( string $page, bool $asks ): void {
+		// WordPress also looks for updates in the middle of any admin page, when its background
+		// check has not run for half a day. Nobody opening an order should wait for GitHub then.
+		Fake_WordPress::$cron = false;
+		$GLOBALS['pagenow']   = $page;
+		self::answer( self::RELEASE );
+		$this->assertSame( $asks, false !== $this->check() );
+		$this->assertCount( $asks ? 1 : 0, Fake_WordPress::$requests );
+	}
+
+	public static function pages(): array {
+		return array(
+			'an order'            => array( 'admin.php', false ),
+			'the dashboard'       => array( 'index.php', false ),
+			'the box asking'      => array( 'admin-ajax.php', false ),
+			'the list of plugins' => array( 'plugins.php', true ),
+			'the updates'         => array( 'update-core.php', true ),
+			'an update running'   => array( 'update.php', true ),
+			'a plugin\'s details' => array( 'plugin-install.php', true ),
+		);
+	}
+
+	public function test_a_page_that_may_not_ask_still_gets_what_is_remembered_however_old(): void {
+		self::answer( self::RELEASE );
+		$this->check();
+		Fake_WordPress::$transients[ Updater::TRANSIENT ]['value']['checked'] = time() - 5 * 86400;
+		Fake_WordPress::$cron = false;
+		$GLOBALS['pagenow']   = 'admin.php';
+		$this->assertSame( '1.4.0', $this->check()['version'] );
+		$this->assertCount( 1, Fake_WordPress::$requests );
+	}
+
+	public function test_the_last_release_stays_while_github_does_not_answer(): void {
+		self::answer( self::RELEASE );
+		$this->check();
+		Fake_WordPress::$transients[ Updater::TRANSIENT ]['value']['checked'] = time() - 7 * 3600;
+
+		// The notice about an update must not come and go with GitHub.
+		Fake_WordPress::$http = null;
+		$this->assertSame( '1.4.0', $this->check()['version'] );
+		$this->assertSame( '1.4.0', $this->check()['version'] );
+		$this->assertCount( 2, Fake_WordPress::$requests, 'asked once more, then left alone' );
+
+		// An hour later it is asked again, and answers.
+		Fake_WordPress::$transients[ Updater::TRANSIENT ]['value']['failed'] = time() - 3601;
+		self::answer( '{"version":"2.0.0"}' );
+		$this->assertSame( '2.0.0', $this->check()['version'] );
+		$this->assertArrayNotHasKey( 'failed', self::remembered() );
+	}
+
+	public function test_something_thrown_while_asking_github_is_github_not_answering(): void {
+		Fake_WordPress::$http_throws = new \RuntimeException( 'another plugin broke the request' );
+		$this->assertFalse( $this->check() );
+		$this->assertArrayHasKey( 'failed', self::remembered() );
 	}
 
 	/** @dataProvider no_answers */
 	public function test_without_an_answer_wordpress_gets_nothing_and_github_a_rest( ?array $http ): void {
 		Fake_WordPress::$http = $http;
 		$this->assertFalse( $this->check() );
-		$this->assertSame( 3600, Fake_WordPress::$transients[ Updater::TRANSIENT ]['seconds'] );
+		$this->assertEqualsWithDelta( time(), self::remembered()['failed'], 2 );
 
 		// Not asked again while that is remembered, even if it would answer now.
 		self::answer( self::RELEASE );
@@ -96,11 +163,30 @@ final class UpdaterTest extends TestCase {
 	}
 
 	public function test_what_is_remembered_is_read_as_carefully_as_what_github_answers(): void {
-		set_site_transient( Updater::TRANSIENT, array( 'body' => '{"version":"1.0.0/../../evil"}' ) );
-		$this->assertFalse( $this->check() );
-		set_site_transient( Updater::TRANSIENT, array( 'version' => '9.9.9' ) );
-		$this->assertFalse( $this->check() );
+		Fake_WordPress::$cron = false;
+		$now                  = time();
+		foreach (
+			array(
+				array( 'body' => '{"version":"1.0.0/../../evil"}', 'checked' => $now ),
+				array( 'version' => '9.9.9', 'checked' => $now ),
+				array( 'body' => array( 'version' => '9.9.9' ), 'checked' => $now ),
+				'9.9.9',
+			) as $kept
+		) {
+			set_site_transient( Updater::TRANSIENT, $kept );
+			$this->assertFalse( $this->check() );
+		}
 		$this->assertCount( 0, Fake_WordPress::$requests );
+
+		// A time that can't be right does not stop the asking for good.
+		Fake_WordPress::$cron = true;
+		self::answer( self::RELEASE );
+		foreach ( array( $now + 86400, 'yesterday', null ) as $when ) {
+			set_site_transient( Updater::TRANSIENT, array( 'body' => self::RELEASE, 'checked' => $when, 'failed' => $when ) );
+			Fake_WordPress::$requests = array();
+			$this->check();
+			$this->assertCount( 1, Fake_WordPress::$requests );
+		}
 	}
 
 	public function test_a_release_that_needs_a_newer_wordpress_is_not_offered(): void {
@@ -111,6 +197,7 @@ final class UpdaterTest extends TestCase {
 		$this->assertSame( '2.0.0', $this->check()['version'] );
 		// A release that says nothing about WordPress is for every WordPress.
 		Fake_WordPress::reset();
+		Fake_WordPress::$cron = true;
 		self::answer( '{"version":"2.0.0"}' );
 		$this->assertSame( '2.0.0', $this->check()['version'] );
 	}

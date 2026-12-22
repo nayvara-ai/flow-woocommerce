@@ -76,7 +76,7 @@ No. It shows what Flow recommends. You book the parcel as you do today.
 
 = What happens in my shop when Flow is slow or down? =
 
-Only the box is affected. The order's page never waits for Flow: it comes up first, and the box asks afterwards. Your shop gives Flow five seconds to answer. If it doesn't, the box says that Flow could not be reached, and the plugin leaves Flow alone for a minute, so that the next orders you open cost your shop nothing. WooCommerce → Status → Logs (source nayvara-flow) says when that happened.
+Only the box is affected. The order's page never waits for Flow: it comes up first, and the box asks afterwards. Your shop gives Flow five seconds to answer. If it doesn't, the box says that Flow could not be reached, and the plugin leaves Flow alone for a minute, so that the next orders you open cost your shop nothing. However many orders are opened at the same moment, no more than two of your shop's requests ever wait for Flow; the other boxes ask again a moment later. WooCommerce → Status → Logs (source nayvara-flow) says when Flow did not answer.
 
 = How is it updated? =
 
@@ -90,9 +90,11 @@ No. It reads the order to ask Flow, and stores its own settings and its key. It 
 
 = 0.1.2 =
 * A Flow that is slow or down costs the shop less: the plugin gives up after five seconds and then leaves Flow alone for a minute, instead of waiting again for every order that is opened.
+* No more than two of the shop's requests wait for Flow at the same time, however many orders are opened at once.
 * The plugin's settings page gives up on a Flow that doesn't answer after three seconds, and doesn't wait at all while Flow is being left alone.
 * An answer that is not Flow's (a network's sign-in page, half an answer) is no longer shown or kept.
 * An error in the box can no longer keep the order's page from showing. It is written to WooCommerce's log.
+* Looking for a new version of the plugin never makes an order's page wait for GitHub.
 
 = 0.1.1 =
 * WordPress now tells you when there is a newer version of the plugin, and installs it like any other update.

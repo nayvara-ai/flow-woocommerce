@@ -9,6 +9,7 @@ define( 'NAYVARA_FLOW_VERSION', 'test' );
 // A folder that is no checkout of the repository.
 define( 'NAYVARA_FLOW_DIR', __DIR__ . '/' );
 define( 'HOUR_IN_SECONDS', 3600 );
+define( 'DAY_IN_SECONDS', 86400 );
 
 function __( string $text, string $domain = 'default' ): string {
 	return $text;
@@ -153,6 +154,10 @@ final class Fake_WordPress {
 	public static $log = array();
 	/** @var \Throwable|null Thrown by the next request, as a plugin hooked into WordPress's requests might. */
 	public static $http_throws = null;
+	/** @var bool Whether this is WordPress's background run. */
+	public static $cron = false;
+	/** @var callable|null Called while a request is on its way, to see what happens meanwhile. */
+	public static $during_request = null;
 
 	public static function reset(): void {
 		self::$transients = array();
@@ -162,7 +167,10 @@ final class Fake_WordPress {
 		self::$wp_version = '7.1';
 		self::$options     = array();
 		self::$log         = array();
-		self::$http_throws = null;
+		self::$http_throws    = null;
+		self::$cron           = false;
+		self::$during_request = null;
+		$GLOBALS['pagenow']   = 'index.php';
 	}
 }
 
@@ -198,11 +206,18 @@ function delete_transient( string $name ): bool {
 }
 
 function wp_remote_request( string $url, array $args = array() ) {
-	if ( Fake_WordPress::$http_throws ) {
-		throw Fake_WordPress::$http_throws;
+	if ( Fake_WordPress::$during_request ) {
+		$during                         = Fake_WordPress::$during_request;
+		Fake_WordPress::$during_request = null;
+		$during();
 	}
 	return wp_safe_remote_get( $url, $args );
 }
+
+function wp_doing_cron(): bool {
+	return Fake_WordPress::$cron;
+}
+
 
 final class Fake_Logger {
 	public function warning( string $message, array $context = array() ): void {
@@ -236,6 +251,9 @@ function wp_safe_remote_get( string $url, array $args = array() ) {
 		'url'  => $url,
 		'args' => $args,
 	);
+	if ( Fake_WordPress::$http_throws ) {
+		throw Fake_WordPress::$http_throws;
+	}
 	return null === Fake_WordPress::$http ? new WP_Error() : Fake_WordPress::$http;
 }
 
@@ -256,9 +274,33 @@ function wp_remote_retrieve_body( $response ): string {
 	return is_array( $response ) ? $response['body'] : '';
 }
 
+require_once __DIR__ . '/../includes/class-gate.php';
 require_once __DIR__ . '/../includes/class-settings.php';
 require_once __DIR__ . '/../includes/class-client.php';
 require_once __DIR__ . '/../includes/class-pkce.php';
 require_once __DIR__ . '/../includes/class-parcel.php';
 require_once __DIR__ . '/../includes/class-recommendation-view.php';
 require_once __DIR__ . '/../includes/class-updater.php';
+
+/** A gate with two slots that lives in memory, in place of the one in the shop's database. */
+final class Fake_Gate extends \Nayvara\Flow\Gate {
+	/** @var int */
+	public $taken = 0;
+	/** @var int */
+	public $most = 0;
+
+	public function enter(): ?string {
+		if ( $this->taken >= 2 ) {
+			return null;
+		}
+		++$this->taken;
+		$this->most = max( $this->most, $this->taken );
+		return 'slot';
+	}
+
+	public function leave( string $slot ): void {
+		if ( '' !== $slot ) {
+			--$this->taken;
+		}
+	}
+}

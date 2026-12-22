@@ -26,6 +26,7 @@ define( 'NAYVARA_FLOW_DIR', plugin_dir_path( __FILE__ ) );
 
 require_once NAYVARA_FLOW_DIR . 'includes/class-pkce.php';
 require_once NAYVARA_FLOW_DIR . 'includes/class-settings.php';
+require_once NAYVARA_FLOW_DIR . 'includes/class-gate.php';
 require_once NAYVARA_FLOW_DIR . 'includes/class-client.php';
 require_once NAYVARA_FLOW_DIR . 'includes/class-parcel.php';
 require_once NAYVARA_FLOW_DIR . 'includes/class-recommendation-view.php';

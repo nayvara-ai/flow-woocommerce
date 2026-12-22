@@ -25,15 +25,23 @@ install and connect it, and what it sends to Flow. This file is for working on t
 - **When Flow is slow, down or strange** (`includes/class-client.php`). The shop must never suffer
   for it. The order page doesn't wait for Flow at all. Every call gives up within seconds (5 for a
   recommendation, 3 for the settings page, 8 for Connect and Disconnect) and takes at most 64 KB.
-  After a call that got no answer, or a 5xx or 429, the calls the plugin makes on its own are
-  skipped for a minute and answer "could not be reached" at once, so a Flow that hangs holds up
-  one request a minute, not one per opened order. Only an answer that names a carrier and a pickup
-  point is shown or kept. Whatever is thrown while the box is set up or filled ends in WooCommerce's
-  log (source `nayvara-flow`), and the order page comes up without the box.
+  No more than two requests wait for a recommendation at once (`includes/class-gate.php`, a row
+  per slot in the options table); one more is told to come back, and the box asks again by itself.
+  After a call that got no answer, a 3xx, 5xx or 429, or an answer that is not a JSON object, the
+  calls the plugin makes on its own are skipped for a minute and answer "could not be reached" at
+  once. So a Flow that hangs holds up two requests a minute at most, however many orders are
+  opened. Only an answer that names a carrier and a pickup point is shown or kept. Whatever is
+  thrown while the box is set up or filled ends in WooCommerce's log (source `nayvara-flow`), and
+  the order page comes up without the box. The time limits are whole-request limits with
+  WordPress's usual cURL transport; where WordPress falls back to plain sockets, a server that
+  sends its answer a byte at a time can take longer, and the two slots are what bounds the harm.
 - **Updates** (`includes/class-updater.php`). The plugin's header names this repository as its
   `Update URI`, so WordPress asks the plugin, not WordPress.org, whether there is a newer version.
   The plugin answers from `nayvara-flow.json` in the latest release here, and WordPress shows the
-  notice and installs the release's zip like any other update. A copy that is a checkout of this
+  notice and installs the release's zip like any other update. GitHub is asked at most every six
+  hours, and only in WordPress's background check, on the Plugins and Updates pages and in WP-CLI:
+  never in the middle of another admin page. While GitHub doesn't answer, the last release it
+  told of stays. A copy that is a checkout of this
   repository, or sits in another folder than `nayvara-flow`, is never offered an update.
 
 Flow never sends prices and the widget never shows any.

@@ -17,6 +17,9 @@ defined( 'ABSPATH' ) || exit;
  */
 final class Recommendation_View {
 
+	/** How many other carriers, and how many services that can't take the parcel, are listed at most. */
+	private const MAX_LISTED = 12;
+
 	/**
 	 * The widget's content for an answer from Flow.
 	 *
@@ -69,8 +72,25 @@ final class Recommendation_View {
 		if ( 'RECOMMENDED' !== self::text( $body, 'status' ) || ! isset( $body['recommended'] ) || ! is_array( $body['recommended'] ) ) {
 			return false;
 		}
-		$point = isset( $body['recommended']['point'] ) && is_array( $body['recommended']['point'] ) ? $body['recommended']['point'] : array();
-		return '' !== self::text( $body['recommended'], 'carrierName' ) && '' !== self::text( $point, 'name' );
+		return self::is_option( $body['recommended'] );
+	}
+
+	/**
+	 * Whether something is an option the widget can show: it names a carrier and a pickup point,
+	 * in words.
+	 *
+	 * @param mixed $option A part of Flow's answer.
+	 */
+	private static function is_option( $option ): bool {
+		if ( ! is_array( $option ) || ! isset( $option['point'] ) || ! is_array( $option['point'] ) ) {
+			return false;
+		}
+		foreach ( array( $option['carrierName'] ?? null, $option['point']['name'] ?? null ) as $name ) {
+			if ( ! is_string( $name ) || '' === trim( $name ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -101,7 +121,9 @@ final class Recommendation_View {
 	 */
 	private static function recommended( array $body, array $display, array $context ): string {
 		$recommended  = $body['recommended'];
-		$alternatives = isset( $body['alternatives'] ) && is_array( $body['alternatives'] ) ? array_filter( $body['alternatives'], 'is_array' ) : array();
+		$alternatives = isset( $body['alternatives'] ) && is_array( $body['alternatives'] ) ? array_filter( $body['alternatives'], array( self::class, 'is_option' ) ) : array();
+		// A merchant has a handful of carriers. More than this is not a list of them.
+		$alternatives = array_slice( array_values( $alternatives ), 0, self::MAX_LISTED );
 		$reasons      = ! empty( $display['reasons'] );
 
 		$html  = '<p class="nayvara-flow-heading">' . esc_html__( 'Recommended', 'nayvara-flow' ) . '</p>';
@@ -296,11 +318,14 @@ final class Recommendation_View {
 			return '';
 		}
 		$list = '';
-		foreach ( $body['unavailable'] as $service ) {
+		foreach ( array_slice( $body['unavailable'], 0, self::MAX_LISTED ) as $service ) {
 			if ( ! is_array( $service ) ) {
 				continue;
 			}
 			$name = trim( self::text( $service, 'carrierName' ) . ' ' . self::service( $service ) );
+			if ( '' === $name ) {
+				continue;
+			}
 			$text = 'TOO_HEAVY' === self::text( $service, 'reason' )
 				/* translators: %s: a carrier and its service, e.g. "PostNord Service point". */
 				? sprintf( __( '%s: the parcel is too heavy', 'nayvara-flow' ), $name )

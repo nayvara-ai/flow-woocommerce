@@ -322,7 +322,64 @@ final class RecommendationViewTest extends TestCase {
 				),
 			),
 			'a status that is no text'                        => array( array( 'status' => array( 'RECOMMENDED' ) ) ),
+			'a carrier whose name is not a word'              => array(
+				array(
+					'status'      => 'RECOMMENDED',
+					'recommended' => array(
+						'carrierName' => true,
+						'point'       => array( 'name' => 'Kiosken' ),
+					),
+				),
+			),
+			'a pickup point whose name is a number'           => array(
+				array(
+					'status'      => 'RECOMMENDED',
+					'recommended' => array(
+						'carrierName' => 'Bring',
+						'point'       => array( 'name' => 0 ),
+					),
+				),
+			),
+			'names of nothing but spaces'                     => array(
+				array(
+					'status'      => 'RECOMMENDED',
+					'recommended' => array(
+						'carrierName' => '  ',
+						'point'       => array( 'name' => "\t" ),
+					),
+				),
+			),
 		);
+	}
+
+	public function test_a_long_list_from_flow_does_not_become_a_long_page(): void {
+		$others = array();
+		for ( $i = 0; $i < 400; $i++ ) {
+			$others[] = self::option( 'Carrier' . $i, 50, array( 'cost' => 'HIGHER' ) );
+		}
+		$unavailable = array_fill(
+			0,
+			400,
+			array(
+				'carrierName' => 'DSV',
+				'serviceName' => 'DSV service point',
+				'reason'      => 'TOO_HEAVY',
+			)
+		);
+		$html        = Recommendation_View::render( self::answer( $others, array( 'unavailable' => $unavailable ) ), self::ALL, self::CONTEXT );
+		$this->assertSame( 1 + 12, substr_count( $html, 'class="nayvara-flow-option' ) - substr_count( $html, 'nayvara-flow-option__' ) );
+		$this->assertSame( 12, substr_count( $html, 'the parcel is too heavy' ) );
+	}
+
+	public function test_other_carriers_that_name_nothing_are_left_out(): void {
+		$html = Recommendation_View::render(
+			self::answer( array( array(), array( 'carrierName' => 'Ghost' ), 'x', self::option( 'PostNord', 62, array( 'cost' => 'LOWER' ) ) ) ),
+			self::ALL,
+			self::CONTEXT
+		);
+		$this->assertStringContainsString( 'PostNord', $html );
+		$this->assertStringNotContainsString( 'Ghost', $html );
+		$this->assertSame( 2, substr_count( $html, 'nayvara-flow-option__carrier' ) );
 	}
 
 	public function test_odd_parts_of_a_real_answer_are_left_out_without_a_word(): void {
@@ -335,6 +392,8 @@ final class RecommendationViewTest extends TestCase {
 		$answer['body']['recommended']['cost']     = array();
 		$html                                      = Recommendation_View::render( $answer, self::ALL, self::CONTEXT );
 		$this->assertStringContainsString( 'Kiosken', $html );
+		// A service without a name is not listed as one that can't take the parcel.
+		$this->assertStringNotContainsString( 'Can’t take this parcel', $html );
 		$this->assertTrue( Recommendation_View::understands( $answer ) );
 
 		$nothing = array(
