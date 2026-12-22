@@ -32,17 +32,54 @@ final class Recommendation_View {
 		if ( 200 !== $status ) {
 			return self::problem( $status, $body, $context );
 		}
-		if ( isset( $body['status'], $body['recommended'] ) && 'RECOMMENDED' === $body['status'] && is_array( $body['recommended'] ) ) {
+		if ( self::is_recommendation( $body ) ) {
 			return self::recommended( $body, $display, $context );
 		}
-		if ( isset( $body['status'] ) && 'NO_OPTION' === $body['status'] ) {
-			$reason = isset( $body['reason'] ) ? (string) $body['reason'] : '';
-			$text   = 'UNKNOWN_POSTAL_CODE' === $reason
+		if ( self::is_no_option( $body ) ) {
+			$text = 'UNKNOWN_POSTAL_CODE' === self::text( $body, 'reason' )
 				? __( 'Flow doesn’t know this postal code, so it has nothing to recommend.', 'nayvara-flow' )
 				: __( 'None of your carriers has a pickup point near this postal code that can take the parcel.', 'nayvara-flow' );
-			return self::message( $text ) . ( $display['reasons'] ? self::unavailable( $body ) : '' );
+			return self::message( $text ) . ( ! empty( $display['reasons'] ) ? self::unavailable( $body ) : '' );
 		}
-		return self::message( __( 'Flow answered something this version of the plugin doesn’t understand. Update the plugin.', 'nayvara-flow' ), 'error' );
+		// A kind of answer that came after this version of the plugin.
+		if ( '' !== self::text( $body, 'status' ) && 'RECOMMENDED' !== $body['status'] ) {
+			return self::message( __( 'Flow answered something this version of the plugin doesn’t understand. Update the plugin.', 'nayvara-flow' ), 'error' );
+		}
+		// Not an answer from Flow at all: a page some proxy or network put in its place, or half an answer.
+		return self::message( __( 'Flow could not answer just now. Try again in a minute.', 'nayvara-flow' ), 'error' );
+	}
+
+	/**
+	 * Whether an answer is one the widget can show as it is, and so one worth keeping for the
+	 * next time the order is opened.
+	 *
+	 * @param array $answer `status` and `body`, see Client.
+	 */
+	public static function understands( array $answer ): bool {
+		$body = isset( $answer['body'] ) && is_array( $answer['body'] ) ? $answer['body'] : array();
+		return isset( $answer['status'] ) && 200 === $answer['status'] && ( self::is_recommendation( $body ) || self::is_no_option( $body ) );
+	}
+
+	/**
+	 * A recommendation names at least a carrier and a pickup point.
+	 *
+	 * @param array $body Flow's answer.
+	 */
+	private static function is_recommendation( array $body ): bool {
+		if ( 'RECOMMENDED' !== self::text( $body, 'status' ) || ! isset( $body['recommended'] ) || ! is_array( $body['recommended'] ) ) {
+			return false;
+		}
+		$point = isset( $body['recommended']['point'] ) && is_array( $body['recommended']['point'] ) ? $body['recommended']['point'] : array();
+		return '' !== self::text( $body['recommended'], 'carrierName' ) && '' !== self::text( $point, 'name' );
+	}
+
+	/**
+	 * Flow answered that it has nothing to recommend.
+	 *
+	 * @param array $body Flow's answer.
+	 */
+	private static function is_no_option( array $body ): bool {
+		return 'NO_OPTION' === self::text( $body, 'status' );
 	}
 
 	/**
@@ -285,7 +322,7 @@ final class Recommendation_View {
 	 * @param array $context See render().
 	 */
 	private static function problem( int $status, array $body, array $context ): string {
-		$reason = isset( $body['data']['reason'] ) ? (string) $body['data']['reason'] : '';
+		$reason = isset( $body['data'] ) && is_array( $body['data'] ) ? self::text( $body['data'], 'reason' ) : '';
 		if ( 0 === $status ) {
 			return self::message( __( 'Flow could not be reached. Try again in a minute.', 'nayvara-flow' ), 'error' );
 		}

@@ -15,6 +15,8 @@
 	// What the products weigh. Sent only when somebody changed it.
 	var known = input ? input.value : '';
 	var asked = 0;
+	// The shop gives Flow a few seconds. If the shop itself has not answered by now, it won't.
+	var PATIENCE = 20000;
 
 	function ask( weight ) {
 		var mine = ++asked;
@@ -26,8 +28,22 @@
 			body.set( 'weight', weight );
 		}
 		box.classList.add( 'is-loading' );
+		if ( button ) {
+			button.disabled = true;
+		}
+		var options = { method: 'POST', credentials: 'same-origin', body: body };
+		var gaveUp = false;
+		var timer = null;
+		if ( window.AbortController ) {
+			var controller = new window.AbortController();
+			options.signal = controller.signal;
+			timer = window.setTimeout( function () {
+				gaveUp = true;
+				controller.abort();
+			}, PATIENCE );
+		}
 		window
-			.fetch( box.dataset.url, { method: 'POST', credentials: 'same-origin', body: body } )
+			.fetch( box.dataset.url, options )
 			.then( function ( response ) {
 				return response.json();
 			} )
@@ -43,12 +59,16 @@
 			} )
 			.catch( function () {
 				if ( mine === asked ) {
-					result.textContent = box.dataset.failed;
+					result.textContent = gaveUp ? box.dataset.slow : box.dataset.failed;
 				}
 			} )
 			.then( function () {
+				window.clearTimeout( timer );
 				if ( mine === asked ) {
 					box.classList.remove( 'is-loading' );
+					if ( button ) {
+						button.disabled = false;
+					}
 				}
 			} );
 	}

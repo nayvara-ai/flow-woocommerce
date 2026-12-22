@@ -159,8 +159,8 @@ final class Connect {
 		}
 		$saved = $this->settings->save_connection(
 			$body['apiKey'],
-			isset( $body['merchantName'] ) ? sanitize_text_field( (string) $body['merchantName'] ) : '',
-			isset( $body['siteUrl'] ) ? esc_url_raw( (string) $body['siteUrl'] ) : ''
+			isset( $body['merchantName'] ) && is_string( $body['merchantName'] ) ? sanitize_text_field( $body['merchantName'] ) : '',
+			isset( $body['siteUrl'] ) && is_string( $body['siteUrl'] ) ? esc_url_raw( $body['siteUrl'] ) : ''
 		);
 		if ( ! $saved ) {
 			$this->client->revoke( $body['apiKey'] );

@@ -256,30 +256,115 @@ final class RecommendationViewTest extends TestCase {
 		$this->assertStringNotContainsString( '<a ', $packer );
 	}
 
-	public function test_does_not_break_on_an_answer_it_does_not_understand(): void {
-		foreach ( array( array(), array( 'status' => 'RECOMMENDED' ), array( 'status' => 'SOMETHING_NEW' ), array( 'recommended' => 'x' ) ) as $body ) {
-			$html = Recommendation_View::render(
-				array(
-					'status' => 200,
-					'body'   => $body,
-				),
-				self::ALL,
-				self::CONTEXT
-			);
-			$this->assertStringContainsString( 'Update the plugin', $html );
-		}
-		// Half an answer: shown as far as it goes.
-		$html = Recommendation_View::render(
+	private static function shown( array $body ): string {
+		return Recommendation_View::render(
 			array(
 				'status' => 200,
-				'body'   => array(
-					'status'      => 'RECOMMENDED',
-					'recommended' => array( 'carrierName' => 'Bring' ),
-				),
+				'body'   => $body,
 			),
 			self::ALL,
 			self::CONTEXT
 		);
-		$this->assertStringContainsString( 'Bring', $html );
+	}
+
+	public function test_an_answer_newer_than_the_plugin_asks_for_an_update(): void {
+		$this->assertStringContainsString( 'Update the plugin', self::shown( array( 'status' => 'SOMETHING_NEW' ) ) );
+	}
+
+	/** @dataProvider not_answers */
+	public function test_what_is_not_an_answer_from_flow_is_never_shown_as_one( array $body ): void {
+		$html = self::shown( $body );
+		$this->assertStringContainsString( 'Flow could not answer just now', $html );
+		$this->assertStringNotContainsString( 'Recommended', $html );
+		$this->assertStringNotContainsString( 'Update the plugin', $html );
+		$this->assertFalse(
+			Recommendation_View::understands(
+				array(
+					'status' => 200,
+					'body'   => $body,
+				)
+			)
+		);
+	}
+
+	public static function not_answers(): array {
+		return array(
+			'nothing, as for a page a proxy put in its place' => array( array() ),
+			'no recommendation in it'                         => array( array( 'status' => 'RECOMMENDED' ) ),
+			'no status'                                       => array( array( 'recommended' => 'x' ) ),
+			'a carrier without a pickup point'                => array(
+				array(
+					'status'      => 'RECOMMENDED',
+					'recommended' => array( 'carrierName' => 'Bring' ),
+				),
+			),
+			'a pickup point without a carrier'                => array(
+				array(
+					'status'      => 'RECOMMENDED',
+					'recommended' => array( 'point' => array( 'name' => 'Kiosken' ) ),
+				),
+			),
+			'everything of the wrong kind'                    => array(
+				array(
+					'status'               => 'RECOMMENDED',
+					'recommended'          => array(
+						'carrierName'      => array( 'x' ),
+						'serviceName'      => array( 'a' => 1 ),
+						'point'            => 'nope',
+						'quality'          => 'high',
+						'distanceMeters'   => array(),
+						'openHoursPerWeek' => array(),
+					),
+					'alternatives'         => 'none',
+					'unavailable'          => array( 1, 'a', array( 'carrierName' => null, 'reason' => array() ) ),
+					'destinationPrecision' => array(),
+					'weightAssumed'        => 'yes',
+				),
+			),
+			'a status that is no text'                        => array( array( 'status' => array( 'RECOMMENDED' ) ) ),
+		);
+	}
+
+	public function test_odd_parts_of_a_real_answer_are_left_out_without_a_word(): void {
+		$answer                                    = self::answer();
+		$answer['body']['alternatives']            = 'none';
+		$answer['body']['unavailable']             = array( 1, 'a', array( 'carrierName' => null, 'reason' => array() ) );
+		$answer['body']['destinationPrecision']    = array();
+		$answer['body']['recommended']['quality']  = array();
+		$answer['body']['recommended']['point']    = array( 'name' => 'Kiosken', 'street' => array(), 'city' => null );
+		$answer['body']['recommended']['cost']     = array();
+		$html                                      = Recommendation_View::render( $answer, self::ALL, self::CONTEXT );
+		$this->assertStringContainsString( 'Kiosken', $html );
+		$this->assertTrue( Recommendation_View::understands( $answer ) );
+
+		$nothing = array(
+			'status' => 200,
+			'body'   => array(
+				'status'      => 'NO_OPTION',
+				'reason'      => array( 'x' ),
+				'unavailable' => 'x',
+			),
+		);
+		$this->assertStringContainsString( 'None of your carriers', Recommendation_View::render( $nothing, self::ALL, self::CONTEXT ) );
+		$this->assertTrue( Recommendation_View::understands( $nothing ) );
+	}
+
+	/** @dataProvider failures */
+	public function test_a_failure_is_not_worth_keeping( array $answer ): void {
+		$this->assertFalse( Recommendation_View::understands( $answer ) );
+		// And says something a packer can act on, whatever came with it.
+		$this->assertStringContainsString( 'nayvara-flow-message', Recommendation_View::render( $answer, self::ALL, self::CONTEXT ) );
+	}
+
+	public static function failures(): array {
+		$good = self::answer()['body'];
+		return array(
+			'not reached'               => array( array( 'status' => 0, 'body' => array() ) ),
+			'an error with a good body' => array( array( 'status' => 500, 'body' => $good ) ),
+			'no status'                 => array( array( 'body' => $good ) ),
+			'a body that is no list'    => array( array( 'status' => 200, 'body' => 'x' ) ),
+			'an error of an odd shape'  => array( array( 'status' => 400, 'body' => array( 'data' => 'text' ) ) ),
+			'nothing'                   => array( array() ),
+		);
 	}
 }

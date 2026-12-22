@@ -147,6 +147,12 @@ final class Fake_WordPress {
 	public static $filters = array();
 	/** @var string */
 	public static $wp_version = '7.1';
+	/** @var array<string,mixed> */
+	public static $options = array();
+	/** @var array<int,string> What was written to WooCommerce's log. */
+	public static $log = array();
+	/** @var \Throwable|null Thrown by the next request, as a plugin hooked into WordPress's requests might. */
+	public static $http_throws = null;
 
 	public static function reset(): void {
 		self::$transients = array();
@@ -154,10 +160,59 @@ final class Fake_WordPress {
 		self::$requests   = array();
 		self::$filters    = array();
 		self::$wp_version = '7.1';
+		self::$options     = array();
+		self::$log         = array();
+		self::$http_throws = null;
 	}
 }
 
-class WP_Error {}
+class WP_Error {
+	public function get_error_message(): string {
+		return 'cURL error 28: Operation timed out';
+	}
+}
+
+function get_option( string $name, $default_value = false ) {
+	return array_key_exists( $name, Fake_WordPress::$options ) ? Fake_WordPress::$options[ $name ] : $default_value;
+}
+
+function untrailingslashit( string $value ): string {
+	return rtrim( $value, '/' );
+}
+
+function wp_json_encode( $value ) {
+	return json_encode( $value );
+}
+
+function get_transient( string $name ) {
+	return get_site_transient( $name );
+}
+
+function set_transient( string $name, $value, int $seconds = 0 ): bool {
+	return set_site_transient( $name, $value, $seconds );
+}
+
+function delete_transient( string $name ): bool {
+	unset( Fake_WordPress::$transients[ $name ] );
+	return true;
+}
+
+function wp_remote_request( string $url, array $args = array() ) {
+	if ( Fake_WordPress::$http_throws ) {
+		throw Fake_WordPress::$http_throws;
+	}
+	return wp_safe_remote_get( $url, $args );
+}
+
+final class Fake_Logger {
+	public function warning( string $message, array $context = array() ): void {
+		Fake_WordPress::$log[] = $context['source'] . ': ' . $message;
+	}
+}
+
+function wc_get_logger(): Fake_Logger {
+	return new Fake_Logger();
+}
 
 function add_filter( string $hook, $callback, int $priority = 10, int $accepted_args = 1 ): bool {
 	Fake_WordPress::$filters[] = $hook;
@@ -201,6 +256,8 @@ function wp_remote_retrieve_body( $response ): string {
 	return is_array( $response ) ? $response['body'] : '';
 }
 
+require_once __DIR__ . '/../includes/class-settings.php';
+require_once __DIR__ . '/../includes/class-client.php';
 require_once __DIR__ . '/../includes/class-pkce.php';
 require_once __DIR__ . '/../includes/class-parcel.php';
 require_once __DIR__ . '/../includes/class-recommendation-view.php';

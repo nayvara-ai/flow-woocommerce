@@ -3,7 +3,7 @@
  * Plugin Name:       Nayvara Flow for WooCommerce
  * Plugin URI:        https://github.com/nayvara-ai/flow-woocommerce
  * Description:       Shows which carrier and pickup point Flow recommends for each order, to the people who pack your orders.
- * Version:           0.1.1
+ * Version:           0.1.2
  * Requires at least: 6.5
  * Requires PHP:      7.4
  * Requires Plugins:  woocommerce
@@ -20,7 +20,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'NAYVARA_FLOW_VERSION', '0.1.1' );
+define( 'NAYVARA_FLOW_VERSION', '0.1.2' );
 define( 'NAYVARA_FLOW_FILE', __FILE__ );
 define( 'NAYVARA_FLOW_DIR', plugin_dir_path( __FILE__ ) );
 

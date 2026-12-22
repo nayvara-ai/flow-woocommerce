@@ -80,19 +80,36 @@ final class Order_Widget {
 		if ( ! in_array( $screen, self::screens(), true ) ) {
 			return;
 		}
-		$order = $subject instanceof \WC_Order ? $subject : ( $subject instanceof \WP_Post ? wc_get_order( $subject->ID ) : null );
-		if ( ! $this->shows_for( $order ) ) {
-			return;
-		}
-		// Somebody who packs orders can't connect the shop: nothing to show them until it is.
-		if ( ! $this->settings->connection() && ! current_user_can( Connect::CAPABILITY ) ) {
+		// The order page is where the shop's work is done. Whatever goes wrong in here, with an
+		// order this plugin did not foresee or another plugin's order items, the page must still
+		// come up: then without the box.
+		try {
+			$order = $subject instanceof \WC_Order ? $subject : ( $subject instanceof \WP_Post ? wc_get_order( $subject->ID ) : null );
+			if ( ! $this->shows_for( $order ) ) {
+				return;
+			}
+			// Somebody who packs orders can't connect the shop: nothing to show them until it is.
+			if ( ! $this->settings->connection() && ! current_user_can( Connect::CAPABILITY ) ) {
+				return;
+			}
+		} catch ( \Throwable $e ) {
+			self::log( $e );
 			return;
 		}
 		add_meta_box(
 			'nayvara-flow',
 			__( 'Flow recommends', 'nayvara-flow' ),
 			function () use ( $order ) {
-				$this->render( $order );
+				// Collected first: half a box must not be left open in the middle of the page.
+				ob_start();
+				try {
+					$this->render( $order );
+					echo ob_get_clean(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped where render() builds it.
+				} catch ( \Throwable $e ) {
+					ob_end_clean();
+					self::log( $e );
+					echo Recommendation_View::message( __( 'Flow’s box could not be shown for this order.', 'nayvara-flow' ), 'error' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped in message().
+				}
 			},
 			$screen,
 			'side',
@@ -103,6 +120,26 @@ final class Order_Widget {
 			$this->enqueue();
 		} else {
 			add_action( 'admin_enqueue_scripts', array( $this, 'enqueue' ) );
+		}
+	}
+
+	/**
+	 * Something went wrong in the plugin's own code. Said in WooCommerce's log (WooCommerce →
+	 * Status → Logs, source nayvara-flow), never on the page.
+	 *
+	 * @param \Throwable $e What was thrown.
+	 */
+	private static function log( \Throwable $e ): void {
+		if ( ! function_exists( 'wc_get_logger' ) ) {
+			return;
+		}
+		try {
+			wc_get_logger()->error(
+				sprintf( '%s in %s on line %d', $e->getMessage(), basename( $e->getFile() ), $e->getLine() ),
+				array( 'source' => 'nayvara-flow' )
+			);
+		} catch ( \Throwable $ignored ) {
+			return;
 		}
 	}
 
@@ -181,6 +218,7 @@ final class Order_Widget {
 			data-nonce="<?php echo esc_attr( wp_create_nonce( self::nonce_action( $order->get_id() ) ) ); ?>"
 			data-order="<?php echo esc_attr( (string) $order->get_id() ); ?>"
 			data-failed="<?php esc_attr_e( 'The shop did not answer. Reload the page to try again.', 'nayvara-flow' ); ?>"
+			data-slow="<?php esc_attr_e( 'This is taking too long. Press Check to try again.', 'nayvara-flow' ); ?>"
 		>
 			<div class="nayvara-flow-result" aria-live="polite">
 				<p class="nayvara-flow-message nayvara-flow-message--info"><?php esc_html_e( 'Asking Flow…', 'nayvara-flow' ); ?></p>
@@ -209,28 +247,47 @@ final class Order_Widget {
 		$order_id = isset( $_POST['order'] ) ? absint( wp_unslash( $_POST['order'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Checked on the next line, for this order.
 		check_ajax_referer( self::nonce_action( $order_id ), 'nonce' );
 		// One answer for an order that isn't there and one the user may not see.
-		if ( ! $this->shows_for( $order_id ? wc_get_order( $order_id ) : null ) ) {
+		try {
+			$html = $this->answer_html( $order_id );
+		} catch ( \Throwable $e ) {
+			self::log( $e );
+			$html = Recommendation_View::message( __( 'Flow’s recommendation could not be worked out for this order.', 'nayvara-flow' ), 'error' );
+		}
+		if ( null === $html ) {
 			wp_send_json_error( array( 'html' => Recommendation_View::message( __( 'Flow has no recommendation to show for this order.', 'nayvara-flow' ), 'error' ) ), 403 );
 		}
-		$order   = wc_get_order( $order_id );
+		wp_send_json_success( array( 'html' => $html ) );
+	}
+
+	/**
+	 * The widget's content for an order, or null for an order the user gets no recommendation for.
+	 *
+	 * @param int $order_id The order.
+	 */
+	private function answer_html( int $order_id ): ?string {
+		$order = $order_id ? wc_get_order( $order_id ) : null;
+		if ( ! $this->shows_for( $order ) ) {
+			return null;
+		}
 		$context = array(
 			'flow_url'     => $this->settings->flow_url(),
 			'settings_url' => current_user_can( Connect::CAPABILITY ) ? Connect::page_url() : '',
 		);
 		if ( ! $this->settings->connection() ) {
-			wp_send_json_success( array( 'html' => Recommendation_View::render( array( 'status' => 401 ), $this->settings->display(), $context ) ) );
+			return Recommendation_View::render( array( 'status' => 401 ), $this->settings->display(), $context );
 		}
 
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Checked in answer(), for this order.
 		$typed = isset( $_POST['weight'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['weight'] ) ) ) : '';
 		$grams = '' === $typed ? null : Parcel::typed_grams( $typed );
 		if ( '' !== $typed && null === $grams ) {
-			wp_send_json_success( array( 'html' => Recommendation_View::message( __( 'That is not a weight Flow can use.', 'nayvara-flow' ) ) ) );
+			return Recommendation_View::message( __( 'That is not a weight Flow can use.', 'nayvara-flow' ) );
 		}
 		$request = Parcel::request( $order, $grams );
 		if ( null === $request ) {
-			wp_send_json_success( array( 'html' => Recommendation_View::message( __( 'This order has no postal code and country to send a parcel to, or they are not written as a postal code. Check the shipping address.', 'nayvara-flow' ) ) ) );
+			return Recommendation_View::message( __( 'This order has no postal code and country to send a parcel to, or they are not written as a postal code. Check the shipping address.', 'nayvara-flow' ) );
 		}
-		wp_send_json_success( array( 'html' => Recommendation_View::render( $this->ask( $request ), $this->settings->display(), $context ) ) );
+		return Recommendation_View::render( $this->ask( $request ), $this->settings->display(), $context );
 	}
 
 	/**
@@ -245,13 +302,13 @@ final class Order_Widget {
 		// Not the answer of an earlier connection, which may have been another merchant's.
 		$key    = 'nayvara_flow_rec_' . md5( wp_json_encode( $request ) . '|' . ( $connection ? $connection['cache'] : '' ) );
 		$cached = get_transient( $key );
-		if ( is_array( $cached ) && isset( $cached['status'], $cached['body'] ) ) {
+		// Read as carefully as a new answer: an earlier version of the plugin may have kept it.
+		if ( is_array( $cached ) && Recommendation_View::understands( $cached ) ) {
 			return $cached;
 		}
 		$answer = $this->client->recommend( $request );
 		// Only an answer the widget can show: not a page some proxy answered with in Flow's place.
-		$known = isset( $answer['body']['status'] ) && in_array( $answer['body']['status'], array( 'RECOMMENDED', 'NO_OPTION' ), true );
-		if ( 200 === $answer['status'] && $known ) {
+		if ( Recommendation_View::understands( $answer ) ) {
 			set_transient( $key, $answer, self::CACHE_SECONDS );
 		}
 		return $answer;

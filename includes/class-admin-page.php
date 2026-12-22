@@ -187,15 +187,19 @@ final class Admin_Page {
 	 * @param array $connection See Settings::connection().
 	 */
 	private function render_connected( array $connection ): void {
+		// Gives up after a few seconds, and at once while Flow is known not to answer.
 		$answer = $this->client->connection();
 		$setup  = isset( $answer['body']['setup'] ) && is_array( $answer['body']['setup'] ) ? $answer['body']['setup'] : null;
+		$name   = isset( $answer['body']['merchantName'] ) && is_string( $answer['body']['merchantName'] ) && '' !== $answer['body']['merchantName']
+			? $answer['body']['merchantName']
+			: $connection['merchant_name'];
 		if ( 200 === $answer['status'] ) {
 			echo '<p>';
 			echo esc_html(
 				sprintf(
 					/* translators: %s: the merchant's name in Flow. */
 					__( 'Connected to %s in Flow.', 'nayvara-flow' ),
-					isset( $answer['body']['merchantName'] ) ? (string) $answer['body']['merchantName'] : $connection['merchant_name']
+					$name
 				)
 			);
 			echo '</p>';

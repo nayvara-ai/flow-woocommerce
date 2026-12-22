@@ -13,17 +13,22 @@ defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 function nayvara_flow_uninstall_site(): void {
 	global $wpdb;
 
+	// In a network: once Flow did not answer for one shop, the others don't wait for it too.
+	static $unreachable = false;
+
 	$connection = get_option( 'nayvara_flow_connection' );
 	// At the Flow that handed the key out, wherever the shop is pointed now.
-	if ( is_array( $connection ) && ! empty( $connection['api_key'] ) && is_string( $connection['api_key'] ) && ! empty( $connection['api_url'] ) && is_string( $connection['api_url'] ) ) {
+	if ( ! $unreachable && is_array( $connection ) && ! empty( $connection['api_key'] ) && is_string( $connection['api_key'] ) && ! empty( $connection['api_url'] ) && is_string( $connection['api_url'] ) ) {
 		// If Flow can't be reached the key stays valid there until an owner disconnects the plugin in Flow.
-		wp_remote_request(
-			untrailingslashit( $connection['api_url'] ) . '/v1/plugin/connection',
-			array(
-				'method'      => 'DELETE',
-				'timeout'     => 5,
-				'redirection' => 0,
-				'headers'     => array( 'Authorization' => 'Bearer ' . $connection['api_key'] ),
+		$unreachable = is_wp_error(
+			wp_remote_request(
+				untrailingslashit( $connection['api_url'] ) . '/v1/plugin/connection',
+				array(
+					'method'      => 'DELETE',
+					'timeout'     => 5,
+					'redirection' => 0,
+					'headers'     => array( 'Authorization' => 'Bearer ' . $connection['api_key'] ),
+				)
 			)
 		);
 	}
