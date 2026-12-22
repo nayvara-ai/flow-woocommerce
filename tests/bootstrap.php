@@ -6,6 +6,9 @@
 
 define( 'ABSPATH', __DIR__ . '/' );
 define( 'NAYVARA_FLOW_VERSION', 'test' );
+// A folder that is no checkout of the repository.
+define( 'NAYVARA_FLOW_DIR', __DIR__ . '/' );
+define( 'HOUR_IN_SECONDS', 3600 );
 
 function __( string $text, string $domain = 'default' ): string {
 	return $text;
@@ -128,6 +131,69 @@ class WC_Order {
 	}
 }
 
+/**
+ * What the stand-ins below remember and answer with. Tests reset it.
+ *
+ * `http` is what the next request gets: an array with `code` and `body`, or null for no answer.
+ */
+final class Fake_WordPress {
+	/** @var array<string,array{value:mixed,seconds:int}> */
+	public static $transients = array();
+	/** @var array{code:int,body:string}|null */
+	public static $http = null;
+	/** @var array<int,array{url:string,args:array}> */
+	public static $requests = array();
+	/** @var array<int,string> */
+	public static $filters = array();
+
+	public static function reset(): void {
+		self::$transients = array();
+		self::$http       = null;
+		self::$requests   = array();
+		self::$filters    = array();
+	}
+}
+
+class WP_Error {}
+
+function add_filter( string $hook, $callback, int $priority = 10, int $accepted_args = 1 ): bool {
+	Fake_WordPress::$filters[] = $hook;
+	return true;
+}
+
+function get_site_transient( string $name ) {
+	return isset( Fake_WordPress::$transients[ $name ] ) ? Fake_WordPress::$transients[ $name ]['value'] : false;
+}
+
+function set_site_transient( string $name, $value, int $seconds = 0 ): bool {
+	Fake_WordPress::$transients[ $name ] = array(
+		'value'   => $value,
+		'seconds' => $seconds,
+	);
+	return true;
+}
+
+function wp_safe_remote_get( string $url, array $args = array() ) {
+	Fake_WordPress::$requests[] = array(
+		'url'  => $url,
+		'args' => $args,
+	);
+	return null === Fake_WordPress::$http ? new WP_Error() : Fake_WordPress::$http;
+}
+
+function is_wp_error( $thing ): bool {
+	return $thing instanceof WP_Error;
+}
+
+function wp_remote_retrieve_response_code( $response ) {
+	return is_array( $response ) ? $response['code'] : '';
+}
+
+function wp_remote_retrieve_body( $response ): string {
+	return is_array( $response ) ? $response['body'] : '';
+}
+
 require_once __DIR__ . '/../includes/class-pkce.php';
 require_once __DIR__ . '/../includes/class-parcel.php';
 require_once __DIR__ . '/../includes/class-recommendation-view.php';
+require_once __DIR__ . '/../includes/class-updater.php';

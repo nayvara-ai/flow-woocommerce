@@ -65,3 +65,8 @@ jobs:
           grep -qx 'nayvara-flow/readme.txt' files.txt
           grep -qx 'nayvara-flow/uninstall.php' files.txt
           ! grep -E '^nayvara-flow/(tests|dev|bin|vendor|\.github)/|composer\.|phpcs|phpunit' files.txt
+      - name: And the file that announces a release says its version
+        run: |
+          bin/release-manifest.sh | tee nayvara-flow.json
+          test "$(jq -r .version nayvara-flow.json)" = "$(bin/check-version.sh)"
+          test -n "$(jq -r .notes nayvara-flow.json)"

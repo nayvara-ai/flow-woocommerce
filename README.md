@@ -22,6 +22,11 @@ install and connect it, and what it sends to Flow. This file is for working on t
   and the order's number. No names, addresses or contact details.
 - **Settings** (`includes/class-admin-page.php`, WooCommerce → Flow): the connection, what the
   widget shows, and on which orders.
+- **Updates** (`includes/class-updater.php`). The plugin's header names this repository as its
+  `Update URI`, so WordPress asks the plugin, not WordPress.org, whether there is a newer version.
+  The plugin answers from `nayvara-flow.json` in the latest release here, and WordPress shows the
+  notice and installs the release's zip like any other update. A copy that is a checkout of this
+  repository, or sits in another folder than `nayvara-flow`, is never offered an update.
 
 Flow never sends prices and the widget never shows any.
 
@@ -67,7 +72,13 @@ translatable (text domain `nayvara-flow`), and nothing is loaded from elsewhere.
 
 The tag starts the Release workflow, which runs the checks, builds `nayvara-flow.zip`
 (`bin/build.sh`: what is committed, without the development files) and publishes it as a GitHub
-release with the changelog entry as its notes.
+release with the changelog entry as its notes. The release also carries `nayvara-flow.json`
+(`bin/release-manifest.sh`): the version, what it needs and the notes. Installed plugins read it
+from the latest release, so a release reaches every shop within a day, where an admin installs it
+(or WordPress does, where automatic updates are on for the plugin).
+
+Should the plugin be listed on WordPress.org, the `Update URI` header and `class-updater.php` come
+out of that build: the directory updates its plugins itself and does not allow another updater.
 
 ## License
 

@@ -3,7 +3,7 @@
  * Plugin Name:       Nayvara Flow for WooCommerce
  * Plugin URI:        https://github.com/nayvara-ai/flow-woocommerce
  * Description:       Shows which carrier and pickup point Flow recommends for each order, to the people who pack your orders.
- * Version:           0.1.0
+ * Version:           0.1.1
  * Requires at least: 6.5
  * Requires PHP:      7.4
  * Requires Plugins:  woocommerce
@@ -13,13 +13,14 @@
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       nayvara-flow
+ * Update URI:        https://github.com/nayvara-ai/flow-woocommerce
  *
  * @package Nayvara\Flow
  */
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'NAYVARA_FLOW_VERSION', '0.1.0' );
+define( 'NAYVARA_FLOW_VERSION', '0.1.1' );
 define( 'NAYVARA_FLOW_FILE', __FILE__ );
 define( 'NAYVARA_FLOW_DIR', plugin_dir_path( __FILE__ ) );
 
@@ -31,6 +32,10 @@ require_once NAYVARA_FLOW_DIR . 'includes/class-recommendation-view.php';
 require_once NAYVARA_FLOW_DIR . 'includes/class-connect.php';
 require_once NAYVARA_FLOW_DIR . 'includes/class-admin-page.php';
 require_once NAYVARA_FLOW_DIR . 'includes/class-order-widget.php';
+require_once NAYVARA_FLOW_DIR . 'includes/class-updater.php';
+
+// WordPress checks for updates in the background too, and whether or not WooCommerce is there.
+( new \Nayvara\Flow\Updater() )->register();
 
 // The widget works the same with orders in their own tables (HPOS) and as posts.
 add_action(

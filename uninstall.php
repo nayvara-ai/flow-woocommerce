@@ -42,6 +42,9 @@ function nayvara_flow_uninstall_site(): void {
 	);
 }
 
+// What the plugin remembered about its latest release. One for the whole network.
+delete_site_transient( 'nayvara_flow_latest_release' );
+
 if ( is_multisite() ) {
 	// Each shop in a network connects on its own, and has its own key.
 	$nayvara_flow_sites = get_sites(

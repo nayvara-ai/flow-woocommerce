@@ -1,4 +1,5 @@
-# Pushing a tag v1.2.3 publishes a release with nayvara-flow.zip, the file people install.
+# Pushing a tag v1.2.3 publishes a release with nayvara-flow.zip, the file people install, and
+# nayvara-flow.json, which tells installed plugins that there is a newer version.
 name: Release
 
 on:
@@ -27,11 +28,14 @@ jobs:
       - run: composer test
       - run: bin/build.sh
       - run: bin/release-notes.sh "$GITHUB_REF_NAME" > build/notes.md
+      - name: What installed plugins read to learn about this version
+        run: bin/release-manifest.sh > build/nayvara-flow.json
       - uses: actions/upload-artifact@v7
         with:
           name: release
           path: |
             build/nayvara-flow.zip
+            build/nayvara-flow.json
             build/notes.md
           if-no-files-found: error
 
@@ -49,5 +53,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" nayvara-flow.zip \
+          gh release create "$GITHUB_REF_NAME" nayvara-flow.zip nayvara-flow.json \
             --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag

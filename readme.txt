@@ -7,7 +7,7 @@ Requires PHP: 7.4
 Requires Plugins: woocommerce
 WC requires at least: 8.2
 WC tested up to: 11.4
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -45,6 +45,8 @@ It sends no names, street addresses, email addresses, phone numbers, products or
 
 When you press Disconnect, or delete the plugin, it tells Flow to stop accepting the key.
 
+The plugin is updated from its releases on GitHub, at https://github.com/nayvara-ai/flow-woocommerce. A few times a day, when WordPress looks for updates, the plugin fetches a small file from there that says which version is the latest. It sends nothing about your shop with that request. When you install an update, WordPress downloads it from GitHub the way it downloads any plugin, which includes your shop's address in the request. GitHub sees your server's IP address both times. GitHub's terms: https://docs.github.com/en/site-policy/github-terms/github-terms-of-service. GitHub's privacy statement: https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement.
+
 == Installation ==
 
 1. Download `nayvara-flow.zip` from the latest release at https://github.com/nayvara-ai/flow-woocommerce/releases.
@@ -72,11 +74,18 @@ A product in the order has no weight in your shop. Flow then compares your carri
 
 No. It shows what Flow recommends. You book the parcel as you do today.
 
+= How is it updated? =
+
+Like any other plugin: WordPress tells you when there is a newer version, under Plugins and Dashboard → Updates, and installs it when you say so. The new version comes from the plugin's releases on GitHub.
+
 = Does it change anything in my shop? =
 
 No. It reads the order to ask Flow, and stores its own settings and its key. It adds nothing to orders.
 
 == Changelog ==
+
+= 0.1.1 =
+* WordPress now tells you when there is a newer version of the plugin, and installs it like any other update.
 
 = 0.1.0 =
 * The first version: one-click connect to Flow, and the recommended carrier and pickup point on the order's page.
