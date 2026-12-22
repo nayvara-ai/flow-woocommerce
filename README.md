@@ -74,8 +74,13 @@ The tag starts the Release workflow, which runs the checks, builds `nayvara-flow
 (`bin/build.sh`: what is committed, without the development files) and publishes it as a GitHub
 release with the changelog entry as its notes. The release also carries `nayvara-flow.json`
 (`bin/release-manifest.sh`): the version, what it needs and the notes. Installed plugins read it
-from the latest release, so a release reaches every shop within a day, where an admin installs it
-(or WordPress does, where automatic updates are on for the plugin).
+from the latest release when WordPress looks for updates, normally twice a day, and an admin then
+installs it (or WordPress does, where automatic updates are on for the plugin). A release that
+needs a newer WordPress than a shop has is not offered there.
+
+This reaches shops where the plugin is active and is 0.1.1 or later. 0.1.0 had no updater: a shop
+on it installs a newer zip by hand once (Plugins → Add New Plugin → Upload Plugin, and replace
+the current version).
 
 Should the plugin be listed on WordPress.org, the `Update URI` header and `class-updater.php` come
 out of that build: the directory updates its plugins itself and does not allow another updater.

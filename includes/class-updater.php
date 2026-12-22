@@ -43,8 +43,6 @@ final class Updater {
 	/** The file is a few hundred bytes. Anything much larger is not it. */
 	private const MAX_BYTES = 65536;
 
-	private const MAX_NOTES_LENGTH = 5000;
-
 	/**
 	 * Hooks into WordPress's own check for updates.
 	 */
@@ -66,7 +64,9 @@ final class Updater {
 			return $update;
 		}
 		$release = $this->latest();
-		if ( null === $release ) {
+		// WordPress holds back an update that needs a newer PHP, but not one that needs a newer
+		// WordPress when it updates on its own. Such a release is not offered at all.
+		if ( null === $release || ! is_wp_version_compatible( $release['requires'] ) ) {
 			return $update;
 		}
 		return array(
@@ -187,13 +187,12 @@ final class Updater {
 		if ( 1 !== preg_match( '/^\d{1,4}\.\d{1,4}\.\d{1,4}$/D', $data['version'] ) ) {
 			return null;
 		}
-		$notes = isset( $data['notes'] ) && is_string( $data['notes'] ) ? $data['notes'] : '';
 		return array(
 			'version'      => $data['version'],
 			'requires'     => self::version_or_empty( $data['requires'] ?? null ),
 			'requires_php' => self::version_or_empty( $data['requires_php'] ?? null ),
 			'tested'       => self::version_or_empty( $data['tested'] ?? null ),
-			'notes'        => substr( $notes, 0, self::MAX_NOTES_LENGTH ),
+			'notes'        => isset( $data['notes'] ) && is_string( $data['notes'] ) ? $data['notes'] : '',
 		);
 	}
 
@@ -215,7 +214,8 @@ final class Updater {
 	public static function notes_html( string $notes ): string {
 		$html  = '';
 		$items = '';
-		foreach ( preg_split( '/\R/', $notes ) as $line ) {
+		// Not \R: without Unicode mode it also breaks in the middle of letters such as Å.
+		foreach ( preg_split( '/\r\n|\r|\n/', $notes ) as $line ) {
 			$line = trim( $line );
 			if ( 0 === strpos( $line, '* ' ) ) {
 				$items .= '<li>' . esc_html( substr( $line, 2 ) ) . '</li>';

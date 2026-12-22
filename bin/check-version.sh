@@ -9,6 +9,9 @@ stable=$(sed -n 's/^Stable tag: *//p' readme.txt)
 
 fail() { echo "$1" >&2; exit 1; }
 [ -n "$header" ] || fail "No Version in nayvara-flow.php"
+# Three numbers and nothing else: installed plugins take no other version for a release
+# (includes/class-updater.php), and would not hear of anything newer while it is the latest.
+[[ "$header" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]] || fail "Version $header is not three numbers, like 1.2.3"
 [ "$header" = "$constant" ] || fail "Version $header, but NAYVARA_FLOW_VERSION is $constant"
 [ "$header" = "$stable" ] || fail "Version $header, but readme.txt says Stable tag: $stable"
 grep -q "^= $header =" readme.txt || fail "readme.txt has no changelog entry for $header"

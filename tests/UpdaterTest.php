@@ -103,6 +103,18 @@ final class UpdaterTest extends TestCase {
 		$this->assertCount( 0, Fake_WordPress::$requests );
 	}
 
+	public function test_a_release_that_needs_a_newer_wordpress_is_not_offered(): void {
+		// WordPress would install it on its own where automatic updates are on.
+		self::answer( '{"version":"2.0.0","requires":"7.2"}' );
+		$this->assertFalse( $this->check() );
+		Fake_WordPress::$wp_version = '7.2';
+		$this->assertSame( '2.0.0', $this->check()['version'] );
+		// A release that says nothing about WordPress is for every WordPress.
+		Fake_WordPress::reset();
+		self::answer( '{"version":"2.0.0"}' );
+		$this->assertSame( '2.0.0', $this->check()['version'] );
+	}
+
 	/** @dataProvider other_plugins */
 	public function test_other_plugins_on_github_are_none_of_its_business( $headers, string $file ): void {
 		self::answer( self::RELEASE );
@@ -166,6 +178,14 @@ final class UpdaterTest extends TestCase {
 		$this->assertSame(
 			'<ul><li>One &lt;script&gt;thing&lt;/script&gt;.</li><li>Another.</li></ul><p>And a line.</p>',
 			$details->sections['changelog']
+		);
+	}
+
+	public function test_notes_keep_their_letters(): void {
+		// The second byte of Å is a line break to a pattern that does not know about UTF-8.
+		$this->assertSame(
+			'<ul><li>Parcels to Åland … and Öland.</li><li>Second.</li></ul><p>Tack!</p>',
+			Updater::notes_html( "* Parcels to Åland … and Öland.\r\n* Second.\n\nTack!" )
 		);
 	}
 

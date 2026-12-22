@@ -145,12 +145,15 @@ final class Fake_WordPress {
 	public static $requests = array();
 	/** @var array<int,string> */
 	public static $filters = array();
+	/** @var string */
+	public static $wp_version = '7.1';
 
 	public static function reset(): void {
 		self::$transients = array();
 		self::$http       = null;
 		self::$requests   = array();
 		self::$filters    = array();
+		self::$wp_version = '7.1';
 	}
 }
 
@@ -179,6 +182,11 @@ function wp_safe_remote_get( string $url, array $args = array() ) {
 		'args' => $args,
 	);
 	return null === Fake_WordPress::$http ? new WP_Error() : Fake_WordPress::$http;
+}
+
+/** Like WordPress: nothing required is compatible. */
+function is_wp_version_compatible( $required ): bool {
+	return empty( $required ) || version_compare( Fake_WordPress::$wp_version, $required, '>=' );
 }
 
 function is_wp_error( $thing ): bool {
